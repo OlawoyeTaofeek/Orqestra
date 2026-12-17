@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -82,6 +82,17 @@ def error_from_http(
     )
 
 
+def _secrets_in(headers: Mapping[str, str]) -> tuple[str, ...]:
+    """The credentials carried by ``headers`` (``Authorization`` without its scheme, ``x-api-key`` and the like)."""
+    found = {
+        value.split(" ", 1)[-1].strip()
+        for name, value in headers.items()
+        if any(word in name.lower() for word in ("authorization", "key", "token", "secret"))
+    }
+
+    return tuple(sorted((secret for secret in found if len(secret) >= 8), key=len, reverse=True))
+
+
 class HttpTransport:
     """An ``httpx`` wrapper bound to one base URL, with a client per running event loop.
 
@@ -107,6 +118,7 @@ class HttpTransport:
         self.timeout = timeout
         self.provider = provider
         self._transport = transport
+        self._secrets = _secrets_in(self.headers)
         self._clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
 
     # --------------------------------------------------------------- client
@@ -125,6 +137,32 @@ class HttpTransport:
 
     def _headers(self, extra: Mapping[str, str] | None) -> dict[str, str]:
         return {"Content-Type": "application/json", "Accept": "application/json", **self.headers, **(extra or {})}
+
+    def _clean(self, text: str) -> str:
+        """``text`` without this transport's credentials (some servers repeat the key in their error message)."""
+        for secret in self._secrets:
+            text = text.replace(secret, "[REDACTED]")
+
+        return text
+
+    def _clean_error(self, body: dict[str, Any]) -> dict[str, Any]:
+        """``body`` with credentials removed from an ``error`` it reports; answers are never touched."""
+        if not self._secrets:
+            return body
+
+        if body.get("type") == "error":  # a stream event that is itself the error
+            return cast("dict[str, Any]", json.loads(self._clean(json.dumps(body))))
+
+        failed = body.get("response")
+        holder = failed if isinstance(failed, dict) and failed.get("error") else body
+        error = holder.get("error")
+
+        if not error:
+            return body
+
+        cleaned = {**holder, "error": json.loads(self._clean(json.dumps(error)))}
+
+        return cleaned if holder is body else {**body, "response": cleaned}
 
     def _wrap(self, exc: httpx.HTTPError, model: str) -> OrqestraError:
         return error_from_exception(exc, provider=self.provider, model=model)
@@ -152,13 +190,15 @@ class HttpTransport:
             raise self._wrap(exc, model) from exc
 
         if response.status_code >= 400:
-            raise error_from_http(response.status_code, response.text, response.headers, provider=self.provider, model=model)
+            raise error_from_http(
+                response.status_code, self._clean(response.text), response.headers, provider=self.provider, model=model
+            )
 
         try:
             body = response.json()
         except ValueError as exc:
             raise InvalidResponseError(
-                f"{self.provider or 'The provider'} returned a response that is not JSON: {response.text[:200]!r}",
+                f"{self.provider or 'The provider'} returned a response that is not JSON: {self._clean(response.text)[:200]!r}",
                 provider=self.provider,
                 model=model,
                 status_code=response.status_code,
@@ -173,7 +213,7 @@ class HttpTransport:
                 status_code=response.status_code,
             )
 
-        return body, response.headers
+        return self._clean_error(body), response.headers
 
     async def get_json(
         self,
@@ -196,13 +236,15 @@ class HttpTransport:
             raise self._wrap(exc, model) from exc
 
         if response.status_code >= 400:
-            raise error_from_http(response.status_code, response.text, response.headers, provider=self.provider, model=model)
+            raise error_from_http(
+                response.status_code, self._clean(response.text), response.headers, provider=self.provider, model=model
+            )
 
         try:
             body = response.json()
         except ValueError as exc:
             raise InvalidResponseError(
-                f"{self.provider or 'The provider'} returned a response that is not JSON: {response.text[:200]!r}",
+                f"{self.provider or 'The provider'} returned a response that is not JSON: {self._clean(response.text)[:200]!r}",
                 provider=self.provider,
                 model=model,
                 status_code=response.status_code,
@@ -227,13 +269,15 @@ class HttpTransport:
             raise self._wrap(exc, model) from exc
 
         if response.status_code >= 400:
-            raise error_from_http(response.status_code, response.text, response.headers, provider=self.provider, model=model)
+            raise error_from_http(
+                response.status_code, self._clean(response.text), response.headers, provider=self.provider, model=model
+            )
 
         try:
             return response.json()
         except ValueError as exc:
             raise InvalidResponseError(
-                f"{self.provider or 'The provider'} returned a response that is not JSON: {response.text[:200]!r}",
+                f"{self.provider or 'The provider'} returned a response that is not JSON: {self._clean(response.text)[:200]!r}",
                 provider=self.provider,
                 model=model,
                 status_code=response.status_code,
@@ -268,7 +312,9 @@ class HttpTransport:
                 if response.status_code >= 400:
                     body = (await response.aread()).decode("utf-8", errors="replace")
 
-                    raise error_from_http(response.status_code, body, response.headers, provider=self.provider, model=model)
+                    raise error_from_http(
+                        response.status_code, self._clean(body), response.headers, provider=self.provider, model=model
+                    )
 
                 if on_headers is not None:
                     on_headers(response.headers)
@@ -289,14 +335,14 @@ class HttpTransport:
                         parsed = json.loads(data)
                     except ValueError as exc:
                         raise InvalidResponseError(
-                            f"{self.provider or 'The provider'} sent a malformed stream event: {data[:200]!r}",
+                            f"{self.provider or 'The provider'} sent a malformed stream event: {self._clean(data)[:200]!r}",
                             provider=self.provider,
                             model=model,
                             raw_error=exc,
                         ) from exc
 
                     if isinstance(parsed, dict):
-                        yield parsed
+                        yield self._clean_error(parsed)
         except httpx.HTTPError as exc:
             raise self._wrap(exc, model) from exc
 

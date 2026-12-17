@@ -242,7 +242,7 @@ class ToolLoopStream:
     >>> stream.result.cost_usd
 
     Each model call has its own ``StreamStart`` and ``StreamEnd``. As with ``llm.astream``, a streamed model call is
-    not retried and does not fall back.
+    retried, and falls back to the next model, only until its first content arrives.
     """
 
     def __init__(self, items: AsyncGenerator[ToolLoopItem, None], state: _State) -> None:

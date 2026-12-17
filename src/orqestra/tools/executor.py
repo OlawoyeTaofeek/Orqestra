@@ -46,10 +46,8 @@ from orqestra.core.errors import (
     GuardrailViolationError,
     HookError,
     OperationCancelledError,
-    OrqestraError,
     ToolArgumentsError,
     ToolError,
-    ToolExecutionError,
     ToolFatalError,
     ToolNotFoundError,
     ToolOutcomeUnknownError,
@@ -75,7 +73,7 @@ from orqestra.core.protocols import (
     Tool,
     ToolRegistry,
 )
-from orqestra.tools.decorator import ToolPolicy
+from orqestra.tools.decorator import ToolPolicy, failure_from_exception
 from orqestra.tools.guards import GuardRequest, ToolGuard, evaluate_guards
 from orqestra.tools.registry import Toolbox, policy_of
 
@@ -549,13 +547,7 @@ def _as_tool_error(exc: Exception, tool_name: str) -> ToolError:
 
         return exc
 
-    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
-        return ToolTimeoutError(f"Tool '{tool_name}' timed out.", tool_name=tool_name, raw_error=exc)
-
-    if isinstance(exc, OrqestraError):  # a non-tool Orqestra error raised inside a tool (e.g. an MCP failure)
-        return ToolExecutionError(f"Tool '{tool_name}' failed: {exc}", tool_name=tool_name, raw_error=exc)
-
-    return ToolExecutionError(f"Tool '{tool_name}' failed: {type(exc).__name__}: {exc}", tool_name=tool_name, raw_error=exc)
+    return failure_from_exception(exc, tool_name)
 
 
 def _error_result(call: ToolCall, error: ToolError) -> ToolResult:

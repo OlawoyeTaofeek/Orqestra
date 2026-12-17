@@ -7,6 +7,7 @@ import asyncio
 from collections.abc import Coroutine
 from typing import Any, TypeVar
 
+import httpx
 import pytest
 
 import orqestra as oq
@@ -17,6 +18,7 @@ from orqestra.core.errors import (
     ApprovalExpiredError,
     BudgetExceededError,
     OperationCancelledError,
+    RateLimitError,
     ToolExecutionError,
     ToolFatalError,
     ToolOutcomeUnknownError,
@@ -538,3 +540,63 @@ def test_validation_of_constructor_arguments() -> None:
 def test_works_without_a_run_context() -> None:
     assert run(ToolExecutor([add]).execute(call("add", a=2, b=2))).result.content == "4"
     assert [s.name for s in ToolExecutor([add]).specs()] == ["add"]
+
+
+# ---------------------------------------------- failures raised by real libraries
+def _http_error(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("GET", "https://api.example.com")
+
+    return httpx.HTTPStatusError(f"HTTP {status}", request=request, response=httpx.Response(status, request=request))
+
+
+def _raising(error: Exception, **policy: Any) -> tuple[Any, list[int]]:
+    runs: list[int] = []
+
+    @tool(retries=2, retry_delay=0, **policy)
+    def work() -> str:
+        """Work."""
+        runs.append(1)
+        raise error
+
+    return work, runs
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_runs"),
+    [
+        (ConnectionError("reset"), 3),
+        (httpx.ConnectError("no route"), 3),
+        (httpx.ReadTimeout("slow"), 3),
+        (_http_error(503), 3),
+        (_http_error(429), 3),
+        (RateLimitError("busy"), 3),
+        (ToolExecutionError("try me again", retryable=True), 3),
+        (_http_error(404), 1),
+        (ToolExecutionError("declined"), 1),
+        (ValueError("a bug"), 1),
+        (KeyError("a bug"), 1),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else str(value),
+)
+def test_retries_cover_the_errors_real_libraries_raise(error: Exception, expected_runs: int) -> None:
+    work, runs = _raising(error)
+    out = run(ToolExecutor([work]).execute(call("work")))
+
+    assert out.is_error and len(runs) == expected_runs
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout("no reply"), _http_error(504), TimeoutError()])
+def test_library_timeout_in_a_side_effect_tool_means_outcome_unknown(error: Exception) -> None:
+    work, runs = _raising(error, side_effects=True)
+
+    with pytest.raises(ToolOutcomeUnknownError):
+        run(ToolExecutor([work]).execute(call("work")))
+
+    assert len(runs) == 1
+
+
+def test_connection_error_in_a_side_effect_tool_is_never_retried() -> None:
+    work, runs = _raising(ConnectionError("refused"), side_effects=True)
+    out = run(ToolExecutor([work]).execute(call("work")))
+
+    assert out.is_error and len(runs) == 1

@@ -34,7 +34,7 @@ import asyncio
 import contextlib
 import random
 import re
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from types import TracebackType
 from typing import Any, Self
 
@@ -56,6 +56,9 @@ from orqestra.core.events import (
     LLMRouted,
     StreamAccumulator,
     StreamEvent,
+    StreamRaw,
+    StreamStart,
+    UsageEvent,
 )
 from orqestra.core.hooks import HookManager
 from orqestra.core.ids import new_request_id
@@ -403,7 +406,6 @@ class LLM:
         chain = plan.chain
         decision = plan.decision
         first_request = chain[0].request
-        policy = self.fallback
         record: list[Attempt] = []
         state = FallbackState()
         began = ctx.clock.monotonic()
@@ -441,29 +443,15 @@ class LLM:
                 recovered = await self.hooks.llm_error(request, error, ctx) if self.hooks is not None else None
 
                 if recovered is None:
-                    state.failed(target.label, error)
-                    moves_on = should_fall_back(policy, error)
+                    final = self._give_up(ctx, chain, index, state, request, error, began, attempts=len(record))
 
-                    if moves_on:
-                        self.health.record_failure(entry.id, root_error(error), cooldown=policy.cooldown)
-
-                    if moves_on and index + 1 < len(chain):
-                        following = chain[index + 1].target
-
-                        if following is not None:
-                            ctx.emit(state.event(request.request_id, following.label))
-
+                    if final is None:
                         continue
 
-                    self._failed(ctx, target, request, error, began, attempts=len(record))
-
-                    if moves_on and state.tried > 1:
-                        raise state.exhausted() from error
-
-                    if error is exc:
+                    if final is exc:
                         raise
 
-                    raise error from exc
+                    raise final from (exc if final is error else error)
 
                 response = recovered
             else:
@@ -475,6 +463,43 @@ class LLM:
             return await self._finish(ctx, target, request, response, model_cls, began, routing=decision)
 
         raise RuntimeError("The model chain was empty.")  # pragma: no cover - the router never returns an empty chain
+
+    def _give_up(
+        self,
+        ctx: RunContext,
+        chain: Sequence[Entry],
+        index: int,
+        state: FallbackState,
+        request: ChatRequest,
+        error: Exception,
+        began: float,
+        *,
+        attempts: int,
+    ) -> Exception | None:
+        """Model ``index`` of the chain has failed for good: ``None`` to go on with the next, or the error to raise."""
+        entry = chain[index]
+        target = entry.target
+
+        if target is None:  # pragma: no cover - the router only chains built entries
+            raise RuntimeError(f"Model {entry.id!r} has no target.")
+
+        state.failed(target.label, error)
+        moves_on = should_fall_back(self.fallback, error)
+
+        if moves_on:
+            self.health.record_failure(entry.id, root_error(error), cooldown=self.fallback.cooldown)
+
+            if index + 1 < len(chain):
+                following = chain[index + 1].target
+
+                if following is not None:
+                    ctx.emit(state.event(request.request_id, following.label))
+
+                return None
+
+        self._failed(ctx, target, request, error, began, attempts=attempts)
+
+        return state.exhausted() if moves_on and state.tried > 1 else error
 
     async def _begin(self, ctx: RunContext, target: Target, request: ChatRequest) -> tuple[ChatRequest, ChatResponse | None]:
         """Validate, capability-check, run ``llm.before`` hooks and announce the call."""
@@ -600,18 +625,14 @@ class LLM:
         After the loop, ``stream.response`` is the complete ``ChatResponse``. A failure mid-stream
         raises ``StreamInterruptedError`` with the text received so far in ``partial_text``.
 
-        With several models configured, the router picks the first one and streams from it. A stream is not
-        retried and does not fall back: once text has reached you, a second model would repeat it.
+        Until the model's first content arrives (text, reasoning or a tool call), a failure is handled as in
+        ``achat``: it is retried, then the next model is tried, and you notice only the wait. After that a failure
+        is always raised, because a second try would repeat what you already have.
         """
         ctx = self._context(context)
         plan, model_cls = self._plan(prompt, model, {**options, "stream": True})
-        entry = plan.chain[0]
-
-        if entry.target is None or entry.request is None:  # pragma: no cover - the router only chains built entries
-            raise RuntimeError(f"Model {entry.id!r} has no target.")
-
         stream = ChatStream()
-        stream._attach(self._stream_events(ctx, entry, plan.decision, model_cls, stream))
+        stream._attach(self._stream_events(ctx, plan, model_cls, stream))
 
         return stream
 
@@ -622,58 +643,102 @@ class LLM:
         return SyncChatStream(self.astream(prompt, model=model, context=context, **options))
 
     async def _stream_events(
-        self,
-        ctx: RunContext,
-        entry: Entry,
-        decision: RoutingDecision,
-        model_cls: Any,
-        holder: ChatStream,
+        self, ctx: RunContext, plan: RoutedPlan, model_cls: Any, holder: ChatStream
     ) -> AsyncGenerator[StreamEvent, None]:
-        target, planned = entry.target, entry.request
-
-        if target is None or planned is None:  # pragma: no cover - checked by astream
-            raise RuntimeError(f"Model {entry.id!r} has no target.")
+        """Open a stream on the first planned model that delivers content, then pass its events on."""
+        chain = plan.chain
+        decision = plan.decision
+        first_request = chain[0].request
+        record: list[Attempt] = []
+        state = FallbackState()
+        began = ctx.clock.monotonic()
 
         if decision.strategy != "explicit":
-            ctx.emit(LLMRouted(request_id=planned.request_id, chosen=decision.chosen, decision=decision))
+            ctx.emit(LLMRouted(request_id=first_request.request_id if first_request else "", chosen=decision.chosen, decision=decision))
 
-        request, early = await self._begin(ctx, target, planned)
+        for index, entry in enumerate(chain):
+            target, planned = entry.target, entry.request
 
-        if early is not None:
-            for event in replay(early):
-                yield event
+            if target is None or planned is None:  # pragma: no cover - the router only chains built entries
+                raise RuntimeError(f"Model {entry.id!r} has no target.")
 
-            holder._response = await self._finish(ctx, target, request, early, model_cls, 0.0, record=False, routing=decision)
+            request, early = await self._begin(ctx, target, planned)
+
+            if early is not None:
+                for event in replay(early):
+                    yield event
+
+                holder._response = await self._finish(ctx, target, request, early, model_cls, 0.0, record=False, routing=decision)
+
+                return
+
+            try:
+                outcome = await run_with_retry(
+                    lambda target=target, request=request: _guarded(ctx, _open_stream(target.provider, request)),  # type: ignore[misc]
+                    policy=self.retry,
+                    ctx=ctx,
+                    provider=target.provider_name,
+                    model=target.model,
+                    request_id=request.request_id,
+                    rng=self._rng,
+                    first_kind="fallback" if index else "primary",
+                    start_number=len(record) + 1,
+                    record=record,
+                )
+            except Exception as exc:
+                error = error_from_exception(exc, provider=target.provider_name, model=target.model)
+                final = self._give_up(ctx, chain, index, state, request, error, began, attempts=len(record))
+
+                if final is None:
+                    continue
+
+                if final is exc:
+                    raise
+
+                raise final from (exc if final is error else error)
+
+            opening, rest = outcome.value
+            opened = ctx.clock.monotonic()
+            accumulator = StreamAccumulator()
+
+            try:
+                for event in opening:
+                    accumulator.add(event)
+
+                    yield event
+
+                async for event in rest:
+                    ctx.check()
+                    accumulator.add(event)
+
+                    yield event
+            except Exception as exc:
+                error = error_from_exception(exc, provider=target.provider_name, model=target.model)
+                self._failed(ctx, target, request, error, began, attempts=len(record))
+
+                if should_fall_back(self.fallback, error):
+                    self.health.record_failure(entry.id, root_error(error), cooldown=self.fallback.cooldown)
+
+                if error is exc:
+                    raise
+
+                raise error from exc
+            finally:
+                await _close_stream(rest)
+
+            self.health.record_success(entry.id)
+            now = ctx.clock.monotonic()
+            streamed_ms = max(0.0, (now - opened) * 1000.0)  # the attempt so far only counts the wait for the first content
+            record[-1] = record[-1].evolve(duration_ms=(record[-1].duration_ms or 0.0) + streamed_ms)
+            response = accumulator.to_response(
+                model=target.model,
+                provider=target.provider.name,
+                request_id=request.request_id,
+                latency_ms=max(0.0, (now - began) * 1000.0),
+            ).evolve(attempts=list(record))
+            holder._response = await self._finish(ctx, target, request, response, model_cls, began, routing=decision)
 
             return
-
-        started = ctx.clock.monotonic()
-        accumulator = StreamAccumulator()
-
-        try:
-            async for event in target.provider.stream(request):
-                ctx.check()
-                accumulator.add(event)
-
-                yield event
-        except Exception as exc:
-            error = error_from_exception(exc, provider=target.provider_name, model=target.model)
-            self._failed(ctx, target, request, error, started)
-
-            if should_fall_back(self.fallback, error):
-                self.health.record_failure(entry.id, root_error(error), cooldown=self.fallback.cooldown)
-
-            if error is exc:
-                raise
-
-            raise error from exc
-
-        self.health.record_success(entry.id)
-        latency = max(0.0, (ctx.clock.monotonic() - started) * 1000.0)
-        response = accumulator.to_response(
-            model=target.model, provider=target.provider.name, request_id=request.request_id, latency_ms=latency
-        )
-        holder._response = await self._finish(ctx, target, request, response, model_cls, started, routing=decision)
 
     # ============================================================ live prices
     async def arefresh_prices(self) -> dict[str, int | Exception]:
@@ -760,6 +825,38 @@ class LLM:
 # ============================================================================
 # HELPERS
 # ============================================================================
+
+
+async def _open_stream(
+    provider: Provider, request: ChatRequest
+) -> tuple[list[StreamEvent], AsyncIterator[StreamEvent]]:
+    """Start a stream and read up to its first content: ``(events so far, the rest)``.
+
+    Nothing is shown to the caller until this returns, so a failure in here can be retried without repeating anything.
+    """
+    events = aiter(provider.stream(request))
+    opening: list[StreamEvent] = []
+
+    try:
+        async for event in events:
+            opening.append(event)
+
+            if not isinstance(event, (StreamStart, UsageEvent, StreamRaw)):
+                break
+    except BaseException:
+        await _close_stream(events)
+
+        raise
+
+    return opening, events
+
+
+async def _close_stream(events: AsyncIterator[StreamEvent]) -> None:
+    """Release the connection behind a stream that will not be read further (a no-op once it has ended)."""
+    close = getattr(events, "aclose", None)
+
+    if close is not None:
+        await close()
 
 
 async def _guarded(ctx: RunContext, awaitable: Any) -> Any:

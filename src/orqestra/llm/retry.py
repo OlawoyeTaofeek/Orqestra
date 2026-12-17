@@ -21,7 +21,7 @@ When every attempt fails with a retryable error, ``RetryExhaustedError`` is rais
 number of calls, ``.last_error`` the final failure (also its ``__cause__``). With ``max_attempts=1`` or a
 non-retryable error, the original error is raised untouched.
 
-Streaming is not retried here: once tokens have reached the caller a second attempt would repeat them.
+A stream is retried only until its first content arrives; after that a second attempt would repeat what the caller has.
 """
 
 from __future__ import annotations

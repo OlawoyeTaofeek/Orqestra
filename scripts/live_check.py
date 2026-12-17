@@ -36,6 +36,13 @@ try:
 except ImportError:  # python-dotenv is optional here
     pass
 
+try:  # trust what the operating system trusts: antivirus and office proxies that scan HTTPS need this
+    import truststore
+
+    truststore.inject_into_ssl()
+except ImportError:
+    pass
+
 
 class City(BaseModel):
     name: str

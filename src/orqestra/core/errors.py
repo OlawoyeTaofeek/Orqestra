@@ -1417,11 +1417,17 @@ class ToolArgumentsError(ToolError):
 
 
 class ToolExecutionError(ToolError):
-    """The tool ran and failed: a native function, an HTTP integration or an MCP action."""
+    """The tool ran and failed: a native function, an HTTP integration or an MCP action.
+
+    Raise it with ``retryable=True`` from a tool when another attempt may succeed; the tool's ``retries`` then apply."""
     code = "tool_execution_failed"
 
-    def __init__(self, message: str | None = None, *, tool_name: str = "", raw_error: Any = None) -> None:
+    def __init__(
+        self, message: str | None = None, *, tool_name: str = "", retryable: bool | None = None, raw_error: Any = None
+    ) -> None:
         super().__init__(message or f"Execution failed for tool '{tool_name}'.", tool_name=tool_name, raw_error=raw_error)
+        if retryable is not None:
+            self.retryable = retryable
 
 
 class ToolTimeoutError(ToolError):

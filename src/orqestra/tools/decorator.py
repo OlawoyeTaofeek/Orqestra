@@ -35,8 +35,9 @@ tool's ``timeout`` and turns failures into typed errors:
 
 * bad arguments: ``ToolArgumentsError``
 * the function raised a ``ToolError`` or any other ``OrqestraError``: passed through unchanged
-* it timed out (or raised ``TimeoutError``): ``ToolTimeoutError`` (retryable)
-* anything else: ``ToolExecutionError`` with the original exception as ``raw_error``
+* it timed out (or raised a timeout, its own or a library's): ``ToolTimeoutError`` (retryable)
+* anything else: ``ToolExecutionError`` with the original exception as ``raw_error``, retryable
+  for a dropped connection or a busy or failing server (HTTP 429, 5xx)
 
 Retries, approvals, parallelism and result formatting belong to the executor, which
 reads the tool's ``policy``. A sync tool that times out keeps running in its thread
@@ -53,10 +54,12 @@ from typing import Any, Generic, ParamSpec, TypeVar, cast, overload
 
 from orqestra.core.errors import (
     OrqestraError,
+    ProviderTimeoutError,
     ToolDefinitionError,
     ToolError,
     ToolExecutionError,
     ToolTimeoutError,
+    error_from_exception,
 )
 from orqestra.core.protocols import Tool, ToolContext
 from orqestra.core.types import ToolSpec
@@ -83,7 +86,10 @@ class ToolPolicy:
 
     Attributes:
         timeout: Seconds one execution may take (``None``: the executor's default).
-        retries: Extra attempts after a retryable failure (``0``: none).
+        retries: Extra attempts after a retryable failure (``0``: none). Retryable means a
+            timeout, a dropped connection, a busy or failing server (HTTP 429, 5xx), or a
+            ``ToolExecutionError(..., retryable=True)`` raised by the tool. Other exceptions are
+            treated as bugs and are not retried.
         retry_delay: Seconds before the first retry (the executor backs off from it).
         needs_approval: ``True`` to ask a human before every call, or a function of
             the validated arguments (``lambda args: args["amount"] > 100``).
@@ -130,6 +136,28 @@ class ToolPolicy:
     def safe_to_retry(self) -> bool:
         """Whether the executor may re-run the tool after an uncertain failure."""
         return not self.side_effects or self.idempotent
+
+
+def failure_from_exception(exc: Exception, tool_name: str) -> ToolError:
+    """The ``ToolError`` for an exception a tool raised.
+
+    Dropped connections, HTTP statuses and library timeouts (httpx, aiohttp, vendor SDKs) are recognised, so a tool
+    that raises them is retried, or reported as "outcome unknown", exactly as if it had raised the builtin errors.
+    Anything unrecognised is treated as a bug in the tool and is not retryable.
+    """
+    if isinstance(exc, TimeoutError):
+        return ToolTimeoutError(f"Tool '{tool_name}' timed out.", tool_name=tool_name, raw_error=exc)
+
+    cause = error_from_exception(exc)
+
+    if isinstance(cause, ProviderTimeoutError):
+        return ToolTimeoutError(f"Tool '{tool_name}' timed out: {exc}", tool_name=tool_name, raw_error=exc)
+
+    detail = str(exc) if isinstance(exc, OrqestraError) else f"{type(exc).__name__}: {exc}"
+
+    return ToolExecutionError(
+        f"Tool '{tool_name}' failed: {detail}", tool_name=tool_name, retryable=cause.retryable, raw_error=exc
+    )
 
 
 class FunctionTool(Generic[P, R]):
@@ -232,9 +260,7 @@ class FunctionTool(Generic[P, R]):
                 f"Tool '{self.name}' timed out{limit}.", tool_name=self.name, timeout=timeout, raw_error=exc
             ) from exc
         except Exception as exc:
-            raise ToolExecutionError(
-                f"Tool '{self.name}' failed: {type(exc).__name__}: {exc}", tool_name=self.name, raw_error=exc
-            ) from exc
+            raise failure_from_exception(exc, self.name) from exc
 
     async def _run(self, kwargs: dict[str, Any]) -> Any:
         fn = cast("Callable[..., Any]", self.fn)
