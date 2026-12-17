@@ -2257,6 +2257,7 @@ PROVIDER_ERROR_CODES: dict[str, type[ProviderError]] = {
     "incorrect_api_key": AuthenticationError,
     "invalid_request_error": InvalidRequestError,
     "model_not_found": ModelNotFoundError,
+    "model_not_available": ModelNotFoundError,  # Together: listed, but only on a dedicated endpoint
     "deploymentnotfound": ModelNotFoundError,  # Azure
     "rate_limit_exceeded": RateLimitError,
     "insufficient_quota": QuotaExceededError,

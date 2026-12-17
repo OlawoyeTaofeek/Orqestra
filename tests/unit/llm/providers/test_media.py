@@ -79,9 +79,9 @@ class FakeClient:
 @pytest.fixture()
 def hub() -> Any:
     client = FakeClient()
-    oq.register_media_provider("fakehub", lambda: HuggingFaceHub(client=client, name="fakehub"), replace=True)
+    oq.media.register_media_provider("fakehub", lambda: HuggingFaceHub(client=client, name="fakehub"), replace=True)
     yield client
-    oq.unregister_media_provider("fakehub")
+    oq.media.unregister_media_provider("fakehub")
 
 
 def test_embeddings_come_back_in_input_order_with_the_bare_model_id(hub: FakeClient) -> None:
@@ -174,17 +174,17 @@ def test_openai_style_providers_that_serve_embeddings_use_the_standard_endpoint(
         return httpx.Response(200, json={"data": rows, "model": "m", "usage": {"prompt_tokens": 10}})
 
     provider = TogetherProvider(api_key="k", transport=httpx.MockTransport(handler))
-    response = asyncio.run(provider.embed(oq.EmbeddingRequest(input=["a", "b"], model="m", dimensions=2)))
+    response = asyncio.run(provider.embed(oq.types.EmbeddingRequest(input=["a", "b"], model="m", dimensions=2)))
 
     assert response.embeddings == [[0.1, 0.1], [0.2, 0.2]] and response.usage.input_tokens == 10
     assert str(seen[0].url).endswith("/embeddings") and b'"dimensions":2' in seen[0].content.replace(b" ", b"")
 
     with pytest.raises(UnsupportedFeatureError):
-        asyncio.run(GroqProvider(api_key="k").embed(oq.EmbeddingRequest(input=["a"], model="m")))
+        asyncio.run(GroqProvider(api_key="k").embed(oq.types.EmbeddingRequest(input=["a"], model="m")))
 
 
 def test_the_new_protocols_are_recognised() -> None:
     hub = HuggingFaceHub(client=FakeClient())
 
-    assert isinstance(hub, oq.EmbeddingProvider) and isinstance(hub, oq.ImageProvider)
-    assert isinstance(hub, oq.VideoProvider) and isinstance(hub, oq.SpeechProvider) and isinstance(hub, oq.TranscriptionProvider)
+    assert isinstance(hub, oq.protocols.EmbeddingProvider) and isinstance(hub, oq.protocols.ImageProvider)
+    assert isinstance(hub, oq.protocols.VideoProvider) and isinstance(hub, oq.protocols.SpeechProvider) and isinstance(hub, oq.protocols.TranscriptionProvider)

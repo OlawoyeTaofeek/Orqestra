@@ -37,7 +37,7 @@ class City(BaseModel):
 def test_every_registered_provider_is_covered() -> None:
     covered = {c.name for c in CASES} | set(ALIASES) | {"fake"}
 
-    assert set(oq.provider_names()) <= covered, "add a Case in scenarios.py for the new provider"
+    assert set(oq.providers.provider_names()) <= covered, "add a Case in scenarios.py for the new provider"
 
 
 # ----------------------------------------------------------------------- text
@@ -54,7 +54,7 @@ def test_text_system_prompt_and_usage(case: Case) -> None:
 
 def server_name(case: Case) -> str:
     """``r.provider`` is the adapter's own name, which an alias or a custom server may share."""
-    return str(oq.get_provider_factory(case.name)(api_key="k", **case.options).name)
+    return str(oq.providers.get_provider_factory(case.name)(api_key="k", **case.options).name)
 
 
 @each_provider
@@ -75,7 +75,7 @@ def test_typed_output(case: Case) -> None:
 @each_provider
 def test_the_request_is_not_changed_by_the_adapter(case: Case) -> None:
     messages = [oq.system("S"), oq.user("hi")]
-    request = oq.ChatRequest(messages=messages, model=case.model, tools=[get_weather])
+    request = oq.types.ChatRequest(messages=messages, model=case.model, tools=[get_weather])
     before = request.to_json()
     client(case, Server(case.wire.reply("ok"))).chat(request)
 
@@ -103,7 +103,7 @@ def test_tool_choice_is_translated_or_refused(case: Case, choice: str) -> None:
 
     try:
         client(case, forced).chat("x", tools=[get_weather], tool_choice=choice)
-    except (oq.UnsupportedFeatureError, oq.UnsupportedParameterError):
+    except (oq.errors.UnsupportedFeatureError, oq.errors.UnsupportedParameterError):
         assert forced.sent == []
     else:
         assert forced.sent != auto.sent
@@ -135,7 +135,7 @@ async def test_a_text_stream_has_the_standard_shape(case: Case) -> None:
     stream = client(case, Server(case.wire.stream(["Hel", "lo"]))).astream("hi")
     events = [event async for event in stream]
 
-    assert isinstance(events[0], oq.StreamStart) and isinstance(events[-1], oq.StreamEnd)
+    assert isinstance(events[0], oq.events.StreamStart) and isinstance(events[-1], oq.events.StreamEnd)
     assert "".join(e.text for e in events if isinstance(e, oq.TextDelta)) == "Hello" == stream.response.text
     assert (stream.response.usage.input_tokens, stream.response.usage.output_tokens) == (12, 5)
 
@@ -150,7 +150,7 @@ def test_streamed_tool_calls_are_assembled(case: Case) -> None:
 @each_provider
 def test_a_stream_that_is_cut_off_is_an_error_with_the_partial_text(case: Case) -> None:
     """Half an answer must never look like a whole one."""
-    with pytest.raises(oq.StreamInterruptedError) as info:
+    with pytest.raises(oq.errors.StreamInterruptedError) as info:
         client(case, Server(case.wire.stream(["Hel", "lo"], finish=False))).stream("hi").collect()
 
     assert info.value.partial_text == "Hello"
@@ -162,11 +162,11 @@ def test_a_stream_that_is_cut_off_is_an_error_with_the_partial_text(case: Case) 
 @pytest.mark.parametrize(
     ("status", "message", "error", "retryable"),
     [
-        (400, "bad parameter", oq.InvalidRequestError, False),
-        (401, "bad key", oq.AuthenticationError, False),
-        (404, "no such model", oq.ModelNotFoundError, False),
-        (429, "slow down", oq.RateLimitError, True),
-        (500, "oops", oq.ProviderServerError, True),
+        (400, "bad parameter", oq.errors.InvalidRequestError, False),
+        (401, "bad key", oq.errors.AuthenticationError, False),
+        (404, "no such model", oq.errors.ModelNotFoundError, False),
+        (429, "slow down", oq.errors.RateLimitError, True),
+        (500, "oops", oq.errors.ProviderServerError, True),
     ],
 )
 def test_http_errors_become_our_errors(
@@ -189,7 +189,7 @@ def test_http_errors_become_our_errors(
 
 @each_provider
 def test_network_failures_become_our_errors(case: Case) -> None:
-    for raised, expected in ((httpx.ReadTimeout("slow"), oq.ProviderTimeoutError), (httpx.ConnectError("down"), oq.ProviderConnectionError)):
+    for raised, expected in ((httpx.ReadTimeout("slow"), oq.errors.ProviderTimeoutError), (httpx.ConnectError("down"), oq.errors.ProviderConnectionError)):
         with pytest.raises(expected) as info:
             client(case, Server(raised)).chat("hi")
 

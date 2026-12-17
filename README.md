@@ -1,23 +1,159 @@
-# Orqestra SDK
+# Orqestra
 
-Provider-agnostic Python AI SDK and platform, built so that AI apps, integrations and agents are very easy to build, especially for African businesses, while keeping deep functionality: strict typing, full traceability, durable runs.
+One Python SDK for many AI models, with tools, approvals, budgets, retries and fallback built in.
 
-Status: work in progress. Built so far: the LLM layer (providers, routing, retry, fallback, structured output, cost), tools and approvals, the tool loop (`oq.ToolLoop`), guardrail hooks, events. Everything else is planned.
+Built for Africa, usable worldwide: it is made for apps where an AI handles real customers and real money, on networks
+that are not always reliable.
 
-## Documents
+```python
+import orqestra as oq
+
+llm = oq.LLM("openai:gpt-4o-mini")
+answer = llm.chat("Say good morning in Yoruba.")
+
+print(answer.text)        # for example: E kaaro
+print(answer.cost_usd)    # what this call cost, worked out for you
+```
+
+Change `"openai:gpt-4o-mini"` to `"gemini:gemini-3.5-flash-lite"` or `"together:deepseek-ai/DeepSeek-V4.1-Flash"` and
+nothing else changes.
+
+> **Status: early.** Models, streaming, typed output, routing, retry, fallback, budgets, tools, the tool loop,
+> approvals and guardrails are built and tested. Agents, saved runs, RAG and tracing are next (see `SCOPE.md`).
+> Expect changes before version 1.0.
+
+## Why Orqestra
+
+- **Safe with money.** A tool that moves money is never retried by itself. If a payment's reply is lost, the run stops
+  and says the result is unknown, instead of letting the model try again and pay twice.
+- **Spending limits that stop the next call** before it is made, per customer or per run.
+- **It keeps working when a model fails.** It retries what can pass (a busy server), and moves to the next model
+  for what cannot (a wrong key), even while streaming, until the first word.
+- **Costs are always visible.** Every answer carries its tokens and price. An unknown price is shown as unknown, never
+  as $0.
+- **Private data stays private.** Guardrails can hide a BVN or phone number before the text leaves your computer.
+- **Nothing is hidden.** Every model call, retry, fallback and tool call is an event you can read.
+- **Free to test.** A pretend model follows your script, so your tests need no network, no key and no money.
+
+## Install
+
+Python 3.11 or newer.
+
+```bash
+pip install "orqestra @ git+https://github.com/OlawoyeTaofeek/Orqestra.git"
+```
+
+Then set the key of the provider you use, for example `OPENAI_API_KEY`. Keys are read from the environment and are
+never written in code or config files. The [provider guide](docs/providers.md) lists every provider and its variable.
+
+## A taste of what it can do
+
+### Typed data instead of text
+
+```python
+from pydantic import BaseModel
+
+import orqestra as oq
+
+
+class Order(BaseModel):
+    customer: str
+    quantity: int
+    item: str
+
+
+llm = oq.LLM("openai:gpt-4o-mini")
+order = llm.chat("Hello, my name is Chidi. Abeg send me 2 bags of rice.", response_format=Order).parsed
+print(order.customer, order.quantity, order.item)    # Chidi 2 rice
+```
+
+### Tools, with a person approving before money moves
+
+```python
+import orqestra as oq
+
+
+@oq.tool
+def lookup_order(order_id: str) -> dict:
+    """Look up an order's status and amount."""
+    return {"status": "delivered", "amount_ngn": 25000}
+
+
+@oq.tool(side_effects=True, needs_approval=True)
+def refund(order_id: str, amount_ngn: int) -> str:
+    """Refund money to the customer."""
+    return "refund sent"
+
+
+class Manager:
+    async def request(self, approval):
+        return oq.ApprovalDecision(decision="approved", decided_by="Amaka")
+
+
+shop = oq.ToolLoop(oq.LLM("openai:gpt-4o-mini"), [lookup_order, refund], approvals=Manager())
+result = shop.run("My order ORD-1001 arrived broken. Please refund it.")
+print(result.text)
+```
+
+### Several models, the cheapest first, with a spending limit
+
+```python
+import orqestra as oq
+
+llm = oq.LLM(
+    models=["openai:gpt-4o-mini", "gemini:gemini-3.5-flash-lite"],
+    routing=oq.Routing(strategy="cost"),
+    retry=oq.Retry(max_attempts=2),
+)
+run = oq.RunContext(budget=oq.Budget(max_cost_usd=0.50))
+answer = llm.chat("Hello!", context=run)
+print(answer.provider, answer.route_reason)
+```
+
+## Learn
+
+| Where | What |
+|---|---|
+| [Quickstart](docs/quickstart.md) | your first answer in a few minutes |
+| [`examples/`](examples) | five short programs you can run |
+| [`notebooks/orqestra_learn.ipynb`](notebooks/orqestra_learn.ipynb) | 24 lessons, from a first call to a full shop assistant, on real models |
+| [Providers](docs/providers.md) | every provider, its key and its status |
+| [Settings file](docs/guides/yaml_config.md) | models, routing and limits in `llm.yml` |
+| [Public API](docs/api.md) | every public name, and where it lives |
+
+## Providers
+
+OpenAI, Anthropic, Gemini, Together, Groq, DeepSeek, Mistral, Fireworks, xAI, Moonshot, Qwen, OpenRouter, Hugging Face,
+Ollama (local models), and any server that speaks the OpenAI API. Every one passes the same test suite against a
+simulated network; see [docs/providers.md](docs/providers.md) for which ones are also proven with real keys.
+
+## Project documents
 
 | File | What it is |
 |---|---|
+| `SCOPE.md` | the big picture: features from LangChain/LangGraph, LlamaIndex and Pydantic AI, what we do better, status and build order |
 | `ROADMAP.md` | stages, exit gates, what is built and what is not |
+| `ARCHITECTURE.md` | the rules every line of code follows |
 | `TOOLKIT_USAGE.md` | toolkit, `Agent` signature, naming decisions, open questions |
 | `HARNESS_USAGE.md` | how the deep-agent harness will look when built (design target) |
 | `TRACING_USAGE.md` | client, tracing, local and cloud configuration (design target) |
 | `TRACING_REFERENCE.md` | every tracing type, argument, return value, store schema and cloud wire format |
 | `CLOUD_ARCHITECTURE.md` | cloud design and decisions |
-| `FRAMEWORK_INTEGRATIONS.md` | later layer: trace, evaluate and deploy agents built with the Claude Agent SDK, OpenAI Agents SDK, LangChain/LangGraph, smolagents, CrewAI (design target) |
+| `FRAMEWORK_INTEGRATIONS.md` | later layer: trace, evaluate and deploy agents built with other frameworks (design target) |
 | `HARDENING.md` | tests that must pass before each gate |
-| `reflective-research/` | the first reference application and its stage guide |
 
-To try everything built so far, run `notebooks/orqestra_full_test.ipynb` (offline and free; live calls are behind a switch).
+## Develop
 
-Model strings use `"provider:model"`, for example `openai:gpt-4o-mini`.
+```bash
+uv sync                                       # install, with the development tools
+uv run pytest                                 # about 2,400 tests, offline, about a minute
+uv run mypy --strict src/orqestra             # types
+uv run ruff check src/orqestra tests scripts examples
+uv run python scripts/sync_exports.py         # after adding a public name
+```
+
+GitHub runs the same checks on every push and pull request, on Linux, Windows and macOS.
+
+## Licence
+
+[Apache 2.0](LICENSE).

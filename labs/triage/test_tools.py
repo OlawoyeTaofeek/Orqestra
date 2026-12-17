@@ -62,7 +62,7 @@ async def main() -> int:
         try:
             await tool.invoke(args)
             check(f"{name} rejected", False, "no error raised")
-        except oq.ToolArgumentsError:
+        except oq.errors.ToolArgumentsError:
             check(f"{name} rejected", True)
 
     print(f"\n{sum(results)}/{len(results)} passed")

@@ -83,7 +83,7 @@ class TestDeclaration:
         assert [t.name for t in request.tools] == ["weather", "lookup"]
 
     def test_exported_at_top_level(self) -> None:
-        assert oq.tool is tool and oq.FunctionTool is FunctionTool and oq.ToolPolicy is ToolPolicy
+        assert oq.tool is tool and oq.tools.FunctionTool is FunctionTool and oq.tools.ToolPolicy is ToolPolicy
 
     def test_with_policy_copies(self) -> None:
         slower = weather.with_policy(timeout=30, side_effects=True)

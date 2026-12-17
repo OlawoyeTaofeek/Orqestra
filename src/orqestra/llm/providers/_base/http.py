@@ -23,6 +23,7 @@ from orqestra.core.errors import (
     error_from_exception,
     error_from_response,
 )
+from orqestra.llm.providers._base.tls import system_trust
 
 __all__ = ["HttpTransport", "error_from_http", "parse_retry_after"]
 
@@ -127,7 +128,7 @@ class HttpTransport:
         client = self._clients.get(loop)
 
         if client is None or client.is_closed:
-            client = httpx.AsyncClient(transport=self._transport, timeout=self.timeout)
+            client = httpx.AsyncClient(transport=self._transport, timeout=self.timeout, verify=system_trust())
             self._clients[loop] = client
 
         return client

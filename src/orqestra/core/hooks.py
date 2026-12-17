@@ -73,6 +73,7 @@ import inspect
 import json
 import threading
 import time
+import weakref
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import (
@@ -97,7 +98,7 @@ from .events import (
     HookExecuted,
 )
 from .ids import new_approval_id, stable_hash
-from .messages import HumanMessage, Message, ToolCall, coerce_messages
+from .messages import HumanMessage, Message, TextPart, ToolCall, coerce_messages
 from .protocols import ApprovalHandler, Guardrail, GuardrailStage, ResponseCache
 from .types import ChatRequest, ChatResponse
 
@@ -804,7 +805,10 @@ class HookManager:
     ) -> None:
         """Apply a ``Guardrail`` at the given stages.
 
-        * ``input``: the user's input at ``run.start`` (a redaction rewrites the last user message).
+        * ``input``: what the user wrote, on its way to a model. Checked at ``run.start`` (the new message) and at
+          ``llm.before`` (every user message of the request, so plain ``chat`` and ``stream`` calls and older history are
+          covered too). One run checks the same text once. A redaction rewrites the text of that message and keeps its
+          images and files; their content is not inspected.
         * ``output``: the assistant's text at ``llm.after`` (a redaction replaces the message text and drops reasoning parts).
         * ``tool_input``: a tool call's arguments at ``tool.before`` (cannot be redacted, so a redaction blocks).
         * ``tool_output``: a tool's result at ``tool.after`` (a redaction replaces the result).
@@ -834,18 +838,56 @@ class HookManager:
 
             return None, result.content
 
+        seen: weakref.WeakKeyDictionary[RunContext, dict[str, str | None]] = weakref.WeakKeyDictionary()
+
+        async def input_verdict(text: str, ctx: RunContext | None) -> tuple[HookResult | None, str | None]:
+            """``verdict`` for user text, asked once per run: a tool loop sends the same messages again at every step."""
+            known = seen.setdefault(ctx, {}) if ctx is not None else {}
+
+            if text in known:
+                return None, known[text]
+
+            blocked, cleaned = await verdict(text, "input", ctx)
+
+            if blocked is None:
+                known[text] = cleaned
+
+                if cleaned is not None:
+                    known[cleaned] = None  # the guardrail's own output needs no second look
+
+            return blocked, cleaned
+
         for stage in dict.fromkeys(stages):
             label = f"guardrail:{name}:{stage}"
 
             if stage == "input":
 
                 async def check_input(payload: RunStartPayload, ctx: RunContext | None) -> HookReturn:
-                    text = _input_text(payload.input)
-                    blocked, cleaned = await verdict(text, "input", ctx)
+                    blocked, cleaned = await input_verdict(_input_text(payload.input), ctx)
 
                     return blocked or (HookResult.replace(_redact_input(payload.input, cleaned)) if cleaned is not None else None)
 
+                async def check_request(payload: LLMBeforePayload, ctx: RunContext | None) -> HookReturn:
+                    messages = list(payload.request.messages)
+                    changed = False
+
+                    for index, message in enumerate(messages):
+                        if not isinstance(message, HumanMessage) or not message.text:
+                            continue
+
+                        blocked, cleaned = await input_verdict(message.text, ctx)
+
+                        if blocked is not None:
+                            return blocked
+
+                        if cleaned is not None:
+                            messages[index] = _with_text(message, cleaned)
+                            changed = True
+
+                    return HookResult.replace(payload.request.evolve(messages=messages)) if changed else None
+
                 self.register("run.start", check_input, name=label, priority=priority, critical=critical, timeout=timeout)
+                self.register("llm.before", check_request, name=label, priority=priority, critical=critical, timeout=timeout)
             elif stage == "output":
 
                 async def check_output(payload: LLMAfterPayload, ctx: RunContext | None) -> HookReturn:
@@ -1048,6 +1090,16 @@ def _input_text(value: Any) -> str:
     return ""
 
 
+def _with_text(message: Message, text: str) -> Message:
+    """``message`` with its text replaced by ``text``; images, audio and files stay."""
+    if isinstance(message.content, str):
+        return message.evolve(content=text)
+
+    others = [part for part in message.content if not isinstance(part, TextPart)]
+
+    return message.evolve(content=[TextPart(text=text), *others] if others else text)
+
+
 def _redact_input(original: Any, cleaned: str) -> Any:
     """``original`` with the user text replaced by ``cleaned``."""
     if isinstance(original, str):
@@ -1057,7 +1109,7 @@ def _redact_input(original: Any, cleaned: str) -> Any:
 
     for index in range(len(messages) - 1, -1, -1):
         if isinstance(messages[index], HumanMessage):
-            messages[index] = messages[index].evolve(content=cleaned)
+            messages[index] = _with_text(messages[index], cleaned)
 
             break
 

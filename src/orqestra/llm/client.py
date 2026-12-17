@@ -28,10 +28,10 @@ that model: routing and fallback apply only when no model is named. Retries appl
 
 from __future__ import annotations
 
-import inspect
-
 import asyncio
 import contextlib
+import inspect
+import logging
 import random
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
@@ -85,6 +85,8 @@ from orqestra.llm.routing.router import Entry, RoutedPlan, Router
 from orqestra.llm.routing.target import Target
 from orqestra.llm.streaming import ChatStream, SyncChatStream, replay, run_sync
 from orqestra.llm.structured import parse_structured
+
+logger = logging.getLogger("orqestra.llm")
 
 __all__ = ["LLM"]
 
@@ -558,6 +560,9 @@ class LLM:
         if routing is not None:
             response = response.evolve(routing=routing)
 
+        if request.response_format.type == "text" and (problem := _no_answer(request, response)):
+            logger.warning(problem)
+
         response = self._parse(request, response, model_cls)
 
         if self.hooks is not None:
@@ -573,6 +578,9 @@ class LLM:
 
         if fmt.type == "text" or response.has_tool_calls or response.parsed is not None:
             return response
+
+        if problem := _no_answer(request, response):
+            raise StructuredOutputError(problem, text=response.text)
 
         if fmt.type == "regex":
             return LLM._check_regex(fmt.pattern or "", response)
@@ -857,6 +865,27 @@ async def _close_stream(events: AsyncIterator[StreamEvent]) -> None:
 
     if close is not None:
         await close()
+
+
+def _no_answer(request: ChatRequest, response: ChatResponse) -> str | None:
+    """Why the reply is empty when the token limit ended it before the answer began, else ``None``.
+
+    Models that think first spend ``max_tokens`` on thinking too, so a small limit leaves nothing for the answer.
+    """
+    if response.finish_reason != "length" or response.text.strip() or response.has_tool_calls:
+        return None
+
+    name = f"{response.provider}:{response.model}"
+    thinking, written = response.usage.reasoning_tokens or 0, response.usage.output_tokens or 0
+    limit = f"max_tokens (now {request.max_tokens})" if request.max_tokens else "max_tokens"
+
+    if thinking:
+        return (
+            f"{name} returned no answer: it spent {thinking} of {max(written, thinking)} output tokens on thinking and then "
+            f"reached the limit. Raise {limit}; models that think first often need 1,000 or more."
+        )
+
+    return f"{name} returned no answer: it reached the token limit before writing any text. Raise {limit}."
 
 
 async def _guarded(ctx: RunContext, awaitable: Any) -> Any:
