@@ -23,8 +23,9 @@ import asyncio
 import sys
 import time
 
-import orqestra as oq
 from pydantic import BaseModel
+
+import orqestra as oq
 
 try:
     from pathlib import Path
@@ -42,6 +43,10 @@ try:  # trust what the operating system trusts: antivirus and office proxies tha
     truststore.inject_into_ssl()
 except ImportError:
     pass
+
+
+# Room for models that think first: with a small limit they spend it all on thinking and the answer is empty.
+ANSWER_LIMIT = 1500
 
 
 class City(BaseModel):
@@ -77,37 +82,37 @@ async def check(model: str, *, vision: bool = False) -> dict[str, str]:
             report(name, "FAIL", f"{type(error).__name__}: {str(error)[:200]}")
 
     async def plain() -> str:
-        r = await llm.achat("Reply with exactly one word: pong", max_tokens=20)
+        r = await llm.achat("Reply with exactly one word: pong", max_tokens=ANSWER_LIMIT)
         assert r.text.strip(), "empty answer"
         return f"{r.text.strip()!r}, cost ${r.cost_usd}"
 
     async def streaming() -> str:
-        stream = llm.astream("Count from 1 to 5, separated by spaces.", max_tokens=40)
+        stream = llm.astream("Explain in about 120 words how rain forms.", max_tokens=ANSWER_LIMIT)
         pieces = [t async for t in stream.text()]
         assert len(pieces) > 1, "the answer arrived as one piece, not a stream"
         final = stream.response
         return f"{len(pieces)} pieces, finish={final.finish_reason}"
 
     async def tools() -> str:
-        r = await llm.achat("What is the temperature in Lagos? Use the tool.", tools=[get_temperature], max_tokens=100)
+        r = await llm.achat("What is the temperature in Lagos? Use the tool.", tools=[get_temperature], max_tokens=ANSWER_LIMIT)
         assert r.has_tool_calls, f"no tool call; the model said {r.text[:60]!r}"
         call = r.tool_calls[0]
         return f"called {call.name}({call.arguments})"
 
     async def tool_loop() -> str:
         loop = oq.ToolLoop(llm, [get_temperature], max_steps=4)
-        result = await loop.arun("Use the tool to get the temperature in Lagos and in Accra, then compare them.", max_tokens=300)
+        result = await loop.arun("Use the tool to get the temperature in Lagos and in Accra, then compare them.", max_tokens=ANSWER_LIMIT)
         assert len(result.executions) >= 2, f"expected two tool calls, got {len(result.executions)}"
         assert result.text.strip(), "no final answer"
         return f"{len(result.steps)} steps, {len(result.executions)} tool calls"
 
     async def structured() -> str:
-        r = await llm.achat("Give one African capital city.", response_format=City, max_tokens=100)
+        r = await llm.achat("Give one African capital city.", response_format=City, max_tokens=ANSWER_LIMIT)
         assert isinstance(r.parsed, City)
         return f"{r.parsed.name}, {r.parsed.country}"
 
     async def usage() -> str:
-        r = await llm.achat("Say hi.", max_tokens=20)
+        r = await llm.achat("Say hi.", max_tokens=ANSWER_LIMIT)
         u = r.usage
         assert u.input_tokens and u.output_tokens, f"token counts missing: {u}"
         return f"in={u.input_tokens} out={u.output_tokens}"
@@ -126,7 +131,7 @@ async def check(model: str, *, vision: bool = False) -> dict[str, str]:
 
 async def show_models(name: str) -> None:
     """Print what ``name`` says it can serve right now (needs its key)."""
-    provider = oq.get_provider_factory(name)()  # type: ignore[call-arg]
+    provider = oq.providers.get_provider_factory(name)()  # type: ignore[call-arg]
     listings = await provider.alist_models()  # type: ignore[attr-defined]
     print(f"\n{name}: {len(listings)} models")
 
@@ -173,7 +178,7 @@ async def check_kind(kind: str, model: str, audio: str | None = None) -> str:
         print(f"  PASS  {detail}  ({time.perf_counter() - started:.1f}s)")
 
         return "PASS"
-    except oq.UnsupportedFeatureError as error:
+    except oq.errors.UnsupportedFeatureError as error:
         print(f"  SKIP  {error}")
 
         return "SKIP"

@@ -153,7 +153,7 @@ class HuggingFaceHub:
             return await awaitable
         except OrqestraError:
             raise
-        except Exception as exc:  # noqa: BLE001 - the Hub client raises its own HTTP and network errors
+        except Exception as exc:
             raise error_from_exception(exc, provider=self._name, model=model) from exc
 
     @staticmethod

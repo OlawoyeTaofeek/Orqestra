@@ -467,7 +467,9 @@ class ToolLoop:
             if owned:
                 ctx.emit(event)
 
-        emit(RunStarted(name="tool_loop", kind="other", input_preview=preview(_input_text(state.messages))))
+        # a run.start hook may be about to remove private data, so then the raw input is not announced
+        raw_input = None if hooks is not None and hooks.names("run.start") else _input_text(state.messages)
+        emit(RunStarted(name="tool_loop", kind="other", input_preview=preview(raw_input)))
 
         try:
             if hooks is not None:  # input guardrails live here: a block raises, a redaction rewrites the prompt

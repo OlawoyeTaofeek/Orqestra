@@ -25,7 +25,7 @@ BAD_ANSWERS: dict[str, Callable[[httpx.Request], httpx.Response]] = {
 
 
 def client(name: str, handler: Callable[[httpx.Request], httpx.Response]) -> oq.LLM:
-    provider = oq.get_provider_factory(name)(api_key=KEY, transport=httpx.MockTransport(handler))
+    provider = oq.providers.get_provider_factory(name)(api_key=KEY, transport=httpx.MockTransport(handler))
 
     return oq.LLM(
         f"{name}:some-model", settings=oq.Settings(), providers={name: provider}, retry=oq.Retry(max_attempts=1)

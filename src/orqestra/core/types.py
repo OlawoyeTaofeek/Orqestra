@@ -172,7 +172,7 @@ def normalize_finish_reason(raw: str | None, *, has_tool_calls: bool = False) ->
     "stop", the result is ``"tool_calls"``.
     """
     key = (raw or "").strip().lower().removeprefix("finish_reason_")
-    reason = _FINISH_MAP.get(key, "other" if key else "other")
+    reason = _FINISH_MAP.get(key, "other")
 
     if has_tool_calls and reason in {"stop", "other"}:
         return "tool_calls"

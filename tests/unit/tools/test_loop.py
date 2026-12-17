@@ -26,9 +26,9 @@ def broken(city: str) -> str:
     raise ValueError("no signal")
 
 
-def build(*replies: Any, tools: Any = (get_weather,), llm_options: dict[str, Any] | None = None, **kw: Any) -> tuple[oq.ToolLoop, oq.FakeProvider]:
-    fake = oq.FakeProvider(replies)
-    llm = oq.LLM("fake:m", settings=oq.Settings(), providers={"fake": fake}, clock=oq.FakeClock(), retry=oq.Retry(max_attempts=1), **(llm_options or {}))
+def build(*replies: Any, tools: Any = (get_weather,), llm_options: dict[str, Any] | None = None, **kw: Any) -> tuple[oq.ToolLoop, oq.testing.FakeProvider]:
+    fake = oq.testing.FakeProvider(replies)
+    llm = oq.LLM("fake:m", settings=oq.Settings(), providers={"fake": fake}, clock=oq.testing.FakeClock(), retry=oq.Retry(max_attempts=1), **(llm_options or {}))
 
     return oq.ToolLoop(llm, tools, **kw), fake
 
@@ -111,7 +111,7 @@ def test_the_model_gets_the_result_and_answers() -> None:
     assert [len(s.executions) for s in result.steps] == [1, 0]
     assert result.usage.input_tokens == sum(s.response.usage.input_tokens for s in result.steps)
     assert "get_weather" in repr(result)
-    oq.validate_conversation(result.messages)
+    oq.messages.validate_conversation(result.messages)
 
 
 def test_an_answer_without_tools_is_one_step() -> None:
@@ -161,7 +161,7 @@ def test_a_forced_tool_choice_applies_to_the_first_call_only() -> None:
 
 
 def test_one_loop_serves_concurrent_runs_without_mixing_them() -> None:
-    def answer(request: oq.ChatRequest) -> Reply | str:
+    def answer(request: oq.types.ChatRequest) -> Reply | str:
         last = request.messages[-1]
 
         return f"done {last.text}" if last.role == "tool" else Reply.tool("get_weather", city=last.text)
@@ -188,7 +188,7 @@ def test_max_steps_raises_and_does_not_run_the_last_calls() -> None:
     replies = [Reply.tool("pay", n=n) for n in range(5)]
     loop, fake = build(*replies, tools=[pay], max_steps=2)
 
-    with pytest.raises(oq.MaxIterationsExceededError) as info:
+    with pytest.raises(oq.errors.MaxIterationsExceededError) as info:
         loop.run("go")
 
     assert info.value.max_iterations == 2 and fake.calls == 2 and ran == [0]
@@ -200,13 +200,13 @@ def test_on_limit_return_gives_a_partial_result_with_a_valid_history() -> None:
 
     assert result.stop_reason == "max_steps" and not result.finished and len(result.executions) == 1
     assert "Not run" in result.messages[-1].text
-    oq.validate_conversation([*result.messages, oq.user("continue")])
+    oq.messages.validate_conversation([*result.messages, oq.user("continue")])
 
 
 def test_the_same_call_with_the_same_result_is_detected() -> None:
     loop, fake = build(*[Reply.tool("get_weather", city="Lagos")] * 10, max_steps=10)
 
-    with pytest.raises(oq.LoopDetectedError) as info:
+    with pytest.raises(oq.errors.LoopDetectedError) as info:
         loop.run("go")
 
     assert info.value.tool_names == ["get_weather"] and info.value.repeats == 3 and fake.calls == 4
@@ -226,8 +226,8 @@ def test_polling_a_tool_whose_result_changes_is_not_a_loop() -> None:
 
 
 def priced(*replies: Any, **kw: Any) -> oq.ToolLoop:
-    fake = oq.FakeProvider(replies, prices=oq.Price(input=1000.0, output=1000.0))  # $0.001 a token
-    llm = oq.LLM("fake:m", settings=oq.Settings(), providers={"fake": fake}, clock=oq.FakeClock())
+    fake = oq.testing.FakeProvider(replies, prices=oq.catalog.Price(input=1000.0, output=1000.0))  # $0.001 a token
+    llm = oq.LLM("fake:m", settings=oq.Settings(), providers={"fake": fake}, clock=oq.testing.FakeClock())
 
     return oq.ToolLoop(llm, [get_weather], **kw)
 
@@ -254,7 +254,7 @@ def test_the_cost_also_counts_toward_the_callers_budget() -> None:
 def test_a_cost_limit_that_cannot_be_checked_is_an_error() -> None:
     loop, _ = build("hi", max_cost_usd=1)
 
-    with pytest.raises(oq.ConfigurationError, match="price"):
+    with pytest.raises(oq.errors.ConfigurationError, match="price"):
         loop.run("go")
 
 
@@ -310,7 +310,7 @@ def test_guardrails_on_the_client_apply_at_every_stage(stage: Any) -> None:
     argument = {"tool_input": "secret", "tool_output": "leak"}.get(stage, "x")
     loop, fake = build(Reply.tool("echo", text=argument), "the secret", tools=[echo], llm_options={"hooks": hooks})
 
-    with pytest.raises(oq.GuardrailViolationError):
+    with pytest.raises(oq.errors.GuardrailViolationError):
         loop.run(prompt)
 
     assert (fake.calls == 0) == (stage == "input")
@@ -328,7 +328,7 @@ def test_cancelling_stops_the_run() -> None:
 
     loop, fake = build(Reply.tool("stop"), "never", tools=[stop])
 
-    with pytest.raises(oq.OperationCancelledError):
+    with pytest.raises(oq.errors.OperationCancelledError):
         loop.run("go", context=ctx)
 
     assert fake.calls == 1
@@ -353,10 +353,10 @@ def test_a_callers_run_keeps_its_own_start_and_end() -> None:
 
 
 def test_a_failed_model_call_is_reported_and_raised() -> None:
-    loop, _ = build(oq.AuthenticationError("bad key"))
+    loop, _ = build(oq.errors.AuthenticationError("bad key"))
     seen = events_of(loop)
 
-    with pytest.raises(oq.AuthenticationError):
+    with pytest.raises(oq.errors.AuthenticationError):
         loop.run("w")
 
     assert seen[-1] == "run.failed" and "step.failed" in seen
@@ -411,7 +411,7 @@ async def test_closing_a_stream_early_cancels_the_run() -> None:
         lambda llm: oq.ToolLoop(llm, [], max_repeats=0),
         lambda llm: oq.ToolLoop(llm, [], max_cost_usd=0),
         lambda llm: oq.ToolLoop(llm, [], on_limit="ignore"),
-        lambda llm: oq.ToolLoop(llm, oq.ToolExecutor([]), guards=[oq.CallLimit(1)]),
+        lambda llm: oq.ToolLoop(llm, oq.tools.ToolExecutor([]), guards=[oq.CallLimit(1)]),
     ],
 )
 def test_bad_settings_are_refused_when_built(make: Callable[[oq.LLM], Any]) -> None:

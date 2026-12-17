@@ -187,7 +187,7 @@ def test_parallel_tool_calls():
 @pytest.mark.parametrize(
     "build,match",
     [
-        (lambda: [], "empty"),
+        (list, "empty"),
         (lambda: _tool_turn()[:2], "without results"),
         (lambda: [user("x"), tool_result("zzz", "r")], "unknown"),
         (lambda: [user("x"), assistant(tool_calls=[ToolCall(name="f", id="1")]), user("interrupt")], "must precede"),

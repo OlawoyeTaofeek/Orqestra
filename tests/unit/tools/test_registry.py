@@ -111,4 +111,4 @@ def test_suggest_and_iter() -> None:
 
 
 def test_exported_at_top_level() -> None:
-    assert oq.Toolbox is Toolbox
+    assert oq.tools.Toolbox is Toolbox

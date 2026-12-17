@@ -246,7 +246,7 @@ def anthropic_reasoning_off() -> str:
 
     try:
         r = make_llm(reasoning="off").chat("What is 17 * 23?")
-    except oq.UnsupportedParameterError as exc:
+    except oq.errors.UnsupportedParameterError as exc:
         raise Skip(f"this model cannot turn thinking off: {exc}") from exc
 
     expect(bool(r.text.strip()), "empty reply with thinking off")
@@ -260,7 +260,7 @@ def anthropic_cache() -> str:
         raise Skip("only for anthropic: models")
 
     filler = " ".join(f"Fact {i}: Lagos is a coastal city in Nigeria." for i in range(900))
-    message = oq.user([oq.TextPart(text=filler, cache_control=oq.CacheControl()), oq.TextPart(text="Say OK.")])
+    message = oq.user([oq.messages.TextPart(text=filler, cache_control=oq.messages.CacheControl()), oq.messages.TextPart(text="Say OK.")])
     first = make_llm().chat([message])
     second = make_llm().chat([message])
 
@@ -292,7 +292,7 @@ def openai_reasoning_replay() -> str:
 
             for call in reply.tool_calls:
                 history.append(call.respond({"city": call.arguments.get("city"), "temp_c": 31}))
-    except oq.UnsupportedParameterError as exc:
+    except oq.errors.UnsupportedParameterError as exc:
         raise Skip(f"this model takes no reasoning setting: {exc}") from exc
 
     raise AssertionError("no final answer after 4 steps")
@@ -336,7 +336,7 @@ def gemini_structured_and_off() -> str:
 
     try:
         off = make_llm(reasoning="off").chat("What is 17 * 23?")
-    except oq.UnsupportedParameterError as exc:
+    except oq.errors.UnsupportedParameterError as exc:
         return f"schema ok; thinking cannot be turned off here: {exc}"
 
     return f"schema ok; {off.usage.reasoning_tokens} thinking tokens with reasoning off"

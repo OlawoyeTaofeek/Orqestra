@@ -28,7 +28,7 @@ llm = oq.LLM(
     retry=oq.Retry(max_attempts=2),
     fallback=oq.Fallback(order="priority", cooldown=60),
 )
-executor = oq.ToolExecutor(TOOLS)
+executor = oq.tools.ToolExecutor(TOOLS)
 
 
 # 2. CLASSIFY: one call, structured output ---------------------------------
@@ -124,7 +124,7 @@ def ticket_id_from(outcomes: list[dict[str, Any]]) -> str | None:
 async def triage(text: str) -> tuple[TriageResult, float | None]:
     """Triage one message. Returns the result and what the run cost in USD."""
     ctx = oq.RunContext(agent="triage", bus=llm.bus, budget=oq.Budget(max_cost_usd=0.02))
-    ctx.emit(oq.RunStarted(name="triage", input_preview=text[:200]))
+    ctx.emit(oq.events.RunStarted(name="triage", input_preview=text[:200]))
 
     c = await classify(text, ctx)
     reply, outcomes = await answer(text, c, ctx)
@@ -155,7 +155,7 @@ async def triage(text: str) -> tuple[TriageResult, float | None]:
         handoff_reason=why,
         ticket_id=ticket_id,
     )
-    ctx.emit(oq.RunCompleted(output_preview=reply[:200], usage=ctx.usage, iterations=ctx.step))
+    ctx.emit(oq.events.RunCompleted(output_preview=reply[:200], usage=ctx.usage, iterations=ctx.step))
 
     return result, ctx.usage.cost_usd
 

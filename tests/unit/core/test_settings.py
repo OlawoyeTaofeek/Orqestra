@@ -583,3 +583,16 @@ class TestShippedExample:
         assert [m.id for m in settings.llm.models] == ["cheap", "balanced", "strong", "backup"]
         assert settings.llm.retry.retry_on == ("rate_limit", "timeout", "server_error", "connection_error")
         assert settings.request_defaults("strong")["temperature"] == 0.1
+
+
+def test_a_computer_without_a_home_folder_still_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Some containers and cloud functions have no home folder; Orqestra must not crash there."""
+
+    def no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "home", no_home)
+    write(tmp_path, "llm:\n  timeout: 7\n")
+
+    assert load_settings(environ={}, cwd=tmp_path).llm.timeout == 7
+    assert load_settings(environ={"ORQESTRA_HOME": str(tmp_path / "h")}, cwd=tmp_path).llm.timeout == 7

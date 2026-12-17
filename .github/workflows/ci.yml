@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, types and API files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.11"
+      - run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check src/orqestra tests scripts examples
+      - name: Types
+        run: uv run mypy --strict src/orqestra examples
+      - name: Public API files are up to date
+        run: uv run python scripts/sync_exports.py --check
+
+  tests:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.13"]
+        include:
+          - os: ubuntu-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run pytest -q -p no:cacheprovider
+
+  package:
+    name: Build and install the package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.11"
+      - run: uv build
+      - name: Install the wheel alone and use it
+        run: |
+          uv venv /tmp/clean
+          uv pip install --python /tmp/clean dist/*.whl
+          /tmp/clean/bin/python - <<'PY'
+          import orqestra as oq
+          from orqestra.testing import FakeProvider
+
+          llm = oq.LLM("fake:m", providers={"fake": FakeProvider(["hello"])})
+          assert llm.chat("hi").text == "hello"
+          assert oq.catalog.price_for("openai", "gpt-4o-mini") is not None   # the model catalogues are packaged
+          print("installed", oq.__version__, "with", len(oq.__all__), "everyday names")
+          PY

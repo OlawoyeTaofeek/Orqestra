@@ -113,7 +113,7 @@ def test_a_response_carries_a_cost_for_the_chosen_backend() -> None:
 
 def test_the_standard_models_list_works_for_any_openai_style_provider() -> None:
     body = {"data": [{"id": "a", "owned_by": "x"}, {"id": "b"}, {"nope": 1}]}
-    q = oq.QwenProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body)))
+    q = oq.providers.QwenProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body)))
     listings = asyncio.run(q.alist_models())
 
     assert [m.id for m in listings] == ["a", "b"] and listings[0].owned_by == "x"

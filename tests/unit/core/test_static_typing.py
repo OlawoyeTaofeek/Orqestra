@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 
 import orqestra as oq
-import orqestra.core as core
+from orqestra import core
 from orqestra.core import types as types_module
 
 ROOT = Path(__file__).resolve().parents[3]
 CLASSES_WITH_STATIC_INIT = [
-    oq.ChatRequest, oq.ChatResponse, oq.EmbeddingRequest, oq.EmbeddingResponse,
+    oq.types.ChatRequest, oq.ChatResponse, oq.types.EmbeddingRequest, oq.types.EmbeddingResponse,
 ]
 
 
@@ -46,8 +46,7 @@ def test_exports_are_literal_and_in_sync():
 
 
 def test_every_exported_name_resolves():
-    assert [n for n in oq.__all__ if not hasattr(oq, n)] == []
-    assert set(core.__all__) <= set(oq.__all__) and len(set(oq.__all__)) == len(oq.__all__)
+    assert [n for n in core.__all__ if not hasattr(core, n)] == []
 
 
 def test_toolcall_roundtrips_through_inherited_json_methods():

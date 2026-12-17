@@ -4,17 +4,37 @@ build-backend = "hatchling.build"
 
 [project]
 name = "orqestra"
-version = "0.1.0"
-description = "Provider-agnostic AI SDK: LLMs, tools, agents, flows, RAG, MCP and local observability."
+dynamic = ["version"]  # read from orqestra.__version__
+description = "One Python SDK for many AI models, with tools, approvals, budgets, retries and fallback built in."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["ai", "llm", "agents", "tools", "openai", "anthropic", "gemini", "together", "africa"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
 dependencies = [
+    "certifi",
     "httpx>=0.27",
     "pydantic>=2.6",
     "pyyaml>=6.0",
+    # HTTPS that works behind an antivirus or a company network (see llm/providers/_base/tls.py)
+    "truststore>=0.10; sys_platform == 'win32' or sys_platform == 'darwin'",
     "typing-extensions>=4.7",
 ]
+
+[project.urls]
+Repository = "https://github.com/OlawoyeTaofeek/Orqestra"
+Issues = "https://github.com/OlawoyeTaofeek/Orqestra/issues"
 
 [project.optional-dependencies]
 # Providers that speak plain HTTP need nothing beyond the core dependencies. These extras exist so
@@ -23,29 +43,52 @@ openai = []
 groq = []
 together = []
 ollama = []
-# Providers that need a vendor library for signing or authentication:
-bedrock = ["boto3>=1.34"]
-vertex = ["google-auth>=2.29"]
-azure = ["azure-identity>=1.16"]
-tokens = ["tiktoken>=0.7"]
 # Embeddings, images, video and speech through Hugging Face's own client (chat does not need this extra):
 huggingface = ["huggingface_hub>=1.0", "numpy", "pillow"]
-cli = ["typer>=0.12", "rich>=13", "questionary>=2"]
-ui = ["fastapi", "uvicorn"]
-rag = ["sqlite-vec"]
-mcp = ["mcp"]
-all = ["orqestra[cli,ui,rag,mcp]"]
+# An extra is added when its feature exists, not before.
 
 # `uv sync` installs this group by default
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio", "respx", "ruff", "mypy", "types-PyYAML", "ipykernel", "python-dotenv"]
 
-# The `orqestra` command is added back when cli/main.py exists:
-# [project.scripts]
-# orqestra = "orqestra.cli.main:main"
+[tool.hatch.version]
+path = "src/orqestra/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/orqestra"]
+# Folders reserved for later stages (see ROADMAP.md). Remove a line here when its feature is built.
+exclude = [
+    "src/orqestra/agents",
+    "src/orqestra/browser",
+    "src/orqestra/cli",
+    "src/orqestra/cloud",
+    "src/orqestra/computer",
+    "src/orqestra/config",
+    "src/orqestra/connections",
+    "src/orqestra/evaluation",
+    "src/orqestra/finetuning",
+    "src/orqestra/flows",
+    "src/orqestra/gateway",
+    "src/orqestra/guardrails",
+    "src/orqestra/integrations",
+    "src/orqestra/mcp",
+    "src/orqestra/memory",
+    "src/orqestra/observability",
+    "src/orqestra/prompts",
+    "src/orqestra/rag",
+    "src/orqestra/runtime",
+    "src/orqestra/sandbox",
+    "src/orqestra/triggers",
+    "src/orqestra/ui",
+    "src/orqestra/utils",
+    "src/orqestra/llm/hosted",
+    "src/orqestra/llm/providers/azure_openai",
+    "src/orqestra/llm/providers/cohere",
+    "src/orqestra/llm/providers/vllm",
+]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/orqestra", "tests", "examples", "docs", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [tool.mypy]
 # Files `orqestra init` copies into a user's project; they are not part of the package.
@@ -54,3 +97,27 @@ exclude = ["src/orqestra/cli/templates/"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# our own code must not use a name that has moved
+filterwarnings = ["error:orqestra.* moved to:DeprecationWarning"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 130
+extend-exclude = ["*.ipynb", "labs", "scaffold_orqestra.py", "file_creation.py", "src/orqestra/cli/templates"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/orqestra/core/errors.py" = ["RUF022"]    # __all__ is grouped by topic
+"src/orqestra/core/messages.py" = ["RUF022", "TRY004"]
+# BLE001, S110: code the user supplies (hooks, handlers, guards, tools, __repr__) must not be able to crash a run.
+# TRY004: these raise Orqestra's own ValueError subclasses on purpose.
+"src/orqestra/core/blocks.py" = ["BLE001", "RUF022", "S110", "TRY004"]
+"src/orqestra/core/context.py" = ["BLE001", "S110"]
+"src/orqestra/core/events.py" = ["BLE001"]
+"src/orqestra/core/hooks.py" = ["BLE001", "TRY004"]
+"src/orqestra/llm/client.py" = ["S110"]
+"src/orqestra/tools/executor.py" = ["BLE001"]
+"src/orqestra/tools/guards.py" = ["BLE001"]
+"tests/**" = ["B017", "PLW1510", "RUF012", "S102"]
+# written by scripts/sync_exports.py, in its own order
+"src/orqestra/*.py" = ["I001", "RUF022"]
+"src/orqestra/core/__init__.py" = ["RUF022"]

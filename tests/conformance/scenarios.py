@@ -343,14 +343,14 @@ class Server:
 
 def client(case: Case, server: Server) -> oq.LLM:
     """An ``LLM`` whose only fake part is the network."""
-    factory = oq.get_provider_factory(case.name)
+    factory = oq.providers.get_provider_factory(case.name)
     provider = factory(api_key="test-key-123", transport=httpx.MockTransport(server), **case.options)
 
     return oq.LLM(
         f"{case.name}:{case.model}",
         settings=oq.Settings(),
         providers={case.name: provider},
-        bus=oq.EventBus(),
-        clock=oq.FakeClock(),
+        bus=oq.events.EventBus(),
+        clock=oq.testing.FakeClock(),
         retry=oq.Retry(max_attempts=1),
     )

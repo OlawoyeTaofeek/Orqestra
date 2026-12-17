@@ -137,7 +137,7 @@ def test_accepts_toolbox_registry_and_functions() -> None:
         """Plain."""
         return x * 2
 
-    for source in (oq.Toolbox(add), [add], [plain]):
+    for source in (oq.tools.Toolbox(add), [add], [plain]):
         name = "plain" if source == [plain] else "add"
         args = {"x": 2} if name == "plain" else {"a": 1, "b": 1}
         assert not run(ToolExecutor(source).execute(call(name, **args))).is_error

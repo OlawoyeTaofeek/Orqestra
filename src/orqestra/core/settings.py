@@ -14,7 +14,7 @@ Precedence (lowest to highest)
    all that exist are merged in that order. Or the single file named by ``$ORQESTRA_CONFIG``.
 4. Environment: ``ORQESTRA_<SECTION>__<FIELD>``, for example
    ``ORQESTRA_LLM__DEFAULT=strong`` or ``ORQESTRA_BUDGET__MAX_COST_USD=2.5``.
-5. Explicit overrides: ``load_settings(overrides={...})`` or ``oq.configure(...)``.
+5. Explicit overrides: ``load_settings(overrides={...})`` or ``oq.settings.configure(...)``.
 
 Example (``llm.yml``, or an ``llm:`` section inside ``orqestra.yaml``)::
 
@@ -1078,12 +1078,23 @@ def _env_overrides(environ: Mapping[str, str]) -> dict[str, Any]:
 _PROJECT_FILES = ("orqestra.yaml", "orqestra.yml", ".orqestra.yaml", "llm.yaml", "llm.yml")
 
 
-def _discover(environ: Mapping[str, str], cwd: Path, home: Path) -> tuple[list[Path], bool]:
+def _user_dir(environ: Mapping[str, str]) -> Path | None:
+    """``$ORQESTRA_HOME``, else ``~/.orqestra``; ``None`` where there is no home folder (some containers and cloud functions)."""
+    if environ.get("ORQESTRA_HOME"):
+        return Path(environ["ORQESTRA_HOME"]).expanduser()
+
+    try:
+        return Path.home() / ".orqestra"
+    except RuntimeError:
+        return None
+
+
+def _discover(environ: Mapping[str, str], cwd: Path, home: Path | None) -> tuple[list[Path], bool]:
     """Config files to load, lowest precedence first, and whether the last one was named explicitly."""
     files: list[Path] = []
-    user = home / "config.yaml"
+    user = home / "config.yaml" if home is not None else None
 
-    if user.is_file():
+    if user is not None and user.is_file():
         files.append(user)
 
     named = environ.get("ORQESTRA_CONFIG")
@@ -1127,7 +1138,7 @@ def load_settings(
     """
     env: Mapping[str, str] = os.environ if environ is None else environ
     base_dir = Path(cwd) if cwd is not None else Path.cwd()
-    home_dir = Path(home) if home is not None else Path(env.get("ORQESTRA_HOME") or "~/.orqestra").expanduser()
+    home_dir = Path(home) if home is not None else _user_dir(env)
 
     explicit = path is not None
     files: list[Path]

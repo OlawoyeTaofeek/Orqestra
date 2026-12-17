@@ -71,7 +71,7 @@ def test_refresh_makes_price_come_from_the_live_list_and_an_override_still_wins(
 
 
 def test_a_shipped_price_is_replaced_by_the_live_one_for_the_same_model() -> None:
-    shipped = oq.TogetherProvider(api_key="k").catalog.ids()[0]  # any model the catalog prices
+    shipped = oq.providers.TogetherProvider(api_key="k").catalog.ids()[0]  # any model the catalog prices
     old = TogetherProvider(api_key="k").price(shipped)
     assert old is not None
     live = [{"id": shipped, "type": "chat", "pricing": {"input": 123.0, "output": 456.0}}]

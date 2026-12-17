@@ -16,10 +16,10 @@ import orqestra as oq
 from orqestra.core.events import StreamEvent, StreamRaw, StreamStart, UsageEvent
 from orqestra.core.types import ChatRequest
 
-BUSY = oq.ServiceUnavailableError("busy")
+BUSY = oq.errors.ServiceUnavailableError("busy")
 
 
-class Scripted(oq.FakeProvider):
+class Scripted(oq.testing.FakeProvider):
     """Streams the given steps, one list per call: events are sent, exceptions raised, numbers slept."""
 
     def __init__(self, *calls: list[Any], name: str = "a") -> None:
@@ -49,11 +49,11 @@ START = StreamStart(model="m")
 USAGE = UsageEvent(usage=oq.Usage(input_tokens=5))
 TEXT = oq.TextDelta(text="hello")
 PING = StreamRaw(data={"type": "ping"})
-END = oq.StreamEnd(finish_reason="stop")
+END = oq.events.StreamEnd(finish_reason="stop")
 
 
-def client(*providers: oq.FakeProvider, attempts: int = 3, **options: Any) -> oq.LLM:
-    options.setdefault("clock", oq.FakeClock())
+def client(*providers: oq.testing.FakeProvider, attempts: int = 3, **options: Any) -> oq.LLM:
+    options.setdefault("clock", oq.testing.FakeClock())
 
     return oq.LLM(
         models=[f"{p.name}:m" for p in providers],
@@ -81,8 +81,8 @@ def test_failure_before_the_first_content_is_retried_and_invisible(before: list[
 
 
 def test_retry_after_is_respected() -> None:
-    clock = oq.FakeClock()
-    a = Scripted([oq.RateLimitError("slow down", retry_after=7)], [START, TEXT, END])
+    clock = oq.testing.FakeClock()
+    a = Scripted([oq.errors.RateLimitError("slow down", retry_after=7)], [START, TEXT, END])
 
     assert client(a, clock=clock).stream("x").collect().text == "hello"
     assert clock.sleeps[0] >= 7
@@ -104,7 +104,7 @@ def test_falls_back_to_the_next_model_after_the_retries() -> None:
 def test_every_model_down_is_one_error() -> None:
     llm = client(Scripted([BUSY]), Scripted([BUSY], name="b"), attempts=1)
 
-    with llm.bus.record() as log, pytest.raises(oq.FallbackExhaustedError) as caught:
+    with llm.bus.record() as log, pytest.raises(oq.errors.FallbackExhaustedError) as caught:
         llm.stream("x").collect()
 
     assert len(caught.value.errors) == 2 and log.types().count("llm.request.failed") == 1
@@ -112,14 +112,14 @@ def test_every_model_down_is_one_error() -> None:
 
 @pytest.mark.parametrize(
     "content",
-    [TEXT, oq.ReasoningDelta(text="hmm"), oq.ToolCallStart(index=0, id="c", name="t")],
+    [TEXT, oq.ReasoningDelta(text="hmm"), oq.events.ToolCallStart(index=0, id="c", name="t")],
     ids=["text", "reasoning", "tool call"],
 )
 def test_failure_after_content_is_never_retried(content: StreamEvent) -> None:
     a, b = Scripted([START, content, BUSY], [START, TEXT, END]), Scripted([START, TEXT, END], name="b")
     seen: list[StreamEvent] = []
 
-    with pytest.raises(oq.ServiceUnavailableError):
+    with pytest.raises(oq.errors.ServiceUnavailableError):
         for event in client(a, b).stream("x"):
             seen.append(event)  # noqa: PERF402 - keeps what arrived before the error
 
@@ -127,9 +127,9 @@ def test_failure_after_content_is_never_retried(content: StreamEvent) -> None:
 
 
 def test_errors_that_cannot_improve_are_not_retried() -> None:
-    a = Scripted([oq.InvalidRequestError("bad")], [START, TEXT, END])
+    a = Scripted([oq.errors.InvalidRequestError("bad")], [START, TEXT, END])
 
-    with pytest.raises(oq.InvalidRequestError):
+    with pytest.raises(oq.errors.InvalidRequestError):
         client(a).stream("x").collect()
 
     assert a.opened == 1
@@ -138,7 +138,7 @@ def test_errors_that_cannot_improve_are_not_retried() -> None:
 def test_a_named_model_never_falls_back() -> None:
     a, b = Scripted([BUSY]), Scripted([START, TEXT, END], name="b")
 
-    with pytest.raises(oq.ServiceUnavailableError):
+    with pytest.raises(oq.errors.ServiceUnavailableError):
         client(a, b, attempts=1).stream("x", model="a:m").collect()
 
     assert b.opened == 0
@@ -153,15 +153,15 @@ def test_an_empty_answer_is_an_answer() -> None:
 @pytest.mark.parametrize("how", ["cancel", "deadline"])
 async def test_cancel_and_deadline_stop_the_wait_for_the_first_word(how: str) -> None:
     a = Scripted([START, 30, TEXT])
-    llm = client(a, clock=oq.SystemClock())
-    token = oq.CancellationToken()
+    llm = client(a, clock=oq.context.SystemClock())
+    token = oq.context.CancellationToken()
     started = time.perf_counter()
 
     if how == "cancel":
         asyncio.get_running_loop().call_later(0.5, token.cancel)
-        context, error = oq.RunContext(cancel=token), oq.OperationCancelledError
+        context, error = oq.RunContext(cancel=token), oq.errors.OperationCancelledError
     else:
-        context, error = oq.RunContext(timeout=0.5), oq.AgentTimeoutError
+        context, error = oq.RunContext(timeout=0.5), oq.errors.AgentTimeoutError
 
     with pytest.raises(error):
         await llm.astream("x", context=context).collect()
@@ -180,7 +180,7 @@ async def test_closing_early_releases_the_connection() -> None:
 
 def test_words_arrive_as_they_are_written() -> None:
     a = Scripted([START, TEXT, 0.3, TEXT, END])
-    times = [time.perf_counter() for _ in client(a, clock=oq.SystemClock()).stream("x").text()]
+    times = [time.perf_counter() for _ in client(a, clock=oq.context.SystemClock()).stream("x").text()]
 
     assert times[1] - times[0] > 0.2
 
@@ -191,7 +191,7 @@ def test_tool_loop_streams_recover_too() -> None:
         """Ping."""
         return "pong"
 
-    fake = oq.FakeProvider([BUSY, oq.Reply.tool("ping"), BUSY, "done"], name="a")
+    fake = oq.testing.FakeProvider([BUSY, oq.testing.Reply.tool("ping"), BUSY, "done"], name="a")
     stream = oq.ToolLoop(client(fake), [ping]).stream("x")
     list(stream)
 
@@ -214,10 +214,10 @@ def test_anthropic_overload_after_its_ping_is_retried() -> None:
         {"type": "message_stop"},
     )
     replies = [overloaded, answer]
-    provider = oq.get_provider_factory("anthropic")(api_key="k", transport=httpx.MockTransport(lambda _: replies.pop(0)))
+    provider = oq.providers.get_provider_factory("anthropic")(api_key="k", transport=httpx.MockTransport(lambda _: replies.pop(0)))
     llm = oq.LLM(
         "anthropic:claude", settings=oq.Settings(), providers={"anthropic": provider},
-        retry=oq.Retry(max_attempts=2), clock=oq.FakeClock(),
+        retry=oq.Retry(max_attempts=2), clock=oq.testing.FakeClock(),
     )
 
     response = llm.stream("x").collect()
