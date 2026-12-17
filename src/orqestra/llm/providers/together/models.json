@@ -1,0 +1,885 @@
+{
+  "provider": "together",
+  "verified_on": "2026-10-12",
+  "source": "https://docs.together.ai/docs/serverless/models (chat, image, vision, video and audio sections)",
+  "notes": "Every serverless model on Together's models page: 18 chat, 26 image, 25 video and 10 audio (6 text-to-speech, 4 speech-to-text). Embedding, rerank and moderation models: the page lists none on serverless (mxbai-rerank-large-v2 exists only on dedicated endpoints). 'Vision models' on that page are three of the chat models, marked here as accepting images. Chat models: where the models page and the pricing page disagree, the higher price is used so a computed cost is never below the bill (see each model's notes). Together's docs do not say which chat models reason, so reasoning is not set. Image, video and speech models are priced per unit, not per token (unit_price): a price marked minimum is a starting price that size, steps or options can raise. Only chat models work with LLM.chat; calling an image, video or speech model through chat() is refused with an explanation.",
+  "models": {
+    "thinkingmachines/Inkling": {
+      "name": "Inkling",
+      "context_window": 524288,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 1.0,
+        "output": 4.05,
+        "cached_input": 0.17
+      }
+    },
+    "MiniMaxAI/MiniMax-M3": {
+      "name": "MiniMax M3",
+      "context_window": 524288,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.3,
+        "output": 1.2,
+        "cached_input": 0.06
+      }
+    },
+    "Qwen/Qwen3.8-2.4T-A95B": {
+      "name": "Qwen3.8 2.4T A95B",
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 2.0,
+        "output": 6.0,
+        "cached_input": 0.5
+      },
+      "notes": "Cached-input rate: the models page says $0.50, the pricing page $0.25. The higher one is used."
+    },
+    "Qwen/Qwen3.7-Max": {
+      "name": "Qwen3.7 Max",
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 2.5,
+        "output": 7.5,
+        "cached_input": 0.5
+      },
+      "notes": "The models page says $2.50 / $7.50 and the pricing page $1.50 / $4.50. The higher rates are used."
+    },
+    "Qwen/Qwen3.6-Plus": {
+      "name": "Qwen3.6 Plus",
+      "context_window": 1000000,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.5,
+        "output": 3.0
+      }
+    },
+    "Qwen/Qwen3.5-9B": {
+      "name": "Qwen3.5 9B",
+      "context_window": 262144,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.17,
+        "output": 0.25
+      }
+    },
+    "moonshotai/Kimi-K3": {
+      "name": "Kimi K3",
+      "context_window": 1048576,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 3.0,
+        "output": 15.0,
+        "cached_input": 0.3
+      },
+      "notes": "Together's models page showed the promotional rate ($2.70 / $13.50), which was due to end on 2026-10-11. The regular rate ($3.00 / $15.00) is used."
+    },
+    "zai-org/GLM-5.3": {
+      "name": "GLM-5.3",
+      "context_window": 1048575,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 1.4,
+        "output": 4.4,
+        "cached_input": 0.26
+      }
+    },
+    "zai-org/GLM-5.3-Flash": {
+      "name": "GLM-5.3 Flash",
+      "context_window": 1048575,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.15,
+        "output": 0.5,
+        "cached_input": 0.03
+      }
+    },
+    "zai-org/GLM-5.2": {
+      "name": "GLM-5.2",
+      "context_window": 1048575,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 1.4,
+        "output": 4.4,
+        "cached_input": 0.26
+      }
+    },
+    "openai/gpt-oss-120b": {
+      "name": "GPT-OSS 120B",
+      "context_window": 131072,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.15,
+        "output": 0.6
+      }
+    },
+    "deepseek-ai/DeepSeek-V4-Pro-0813": {
+      "name": "DeepSeek V4 Pro (0813)",
+      "context_window": 1048576,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 1.32,
+        "output": 3.96,
+        "cached_input": 0.13
+      }
+    },
+    "Qwen/Qwen3.7-Plus": {
+      "name": "Qwen3.7 Plus",
+      "context_window": 1000000,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.32,
+        "output": 1.28
+      }
+    },
+    "Prism-ML/Ternary-Bonsai-27B": {
+      "name": "Ternary Bonsai 27B",
+      "context_window": 262144,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.0,
+        "output": 0.0
+      }
+    },
+    "meta-models/Muse-Glimmer-30B": {
+      "name": "Muse Glimmer 30B",
+      "context_window": 131072,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.35,
+        "output": 1.5,
+        "cached_input": 0.04
+      }
+    },
+    "Qwen/Qwen3.8-Flash": {
+      "name": "Qwen3.8 Flash",
+      "context_window": 1000000,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.15,
+        "output": 0.47
+      }
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash": {
+      "name": "DeepSeek V4.1 Flash",
+      "context_window": 1000000,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 0.3,
+        "output": 1.2,
+        "cached_input": 0.006
+      }
+    },
+    "together/Tev1-4B-experimental": {
+      "name": "Tev1 4B (experimental)",
+      "context_window": 32768,
+      "pricing": {
+        "input": 0.042,
+        "output": 0.0
+      },
+      "notes": "Together lists no function calling or structured outputs for this model."
+    },
+    "google/flash-image-2.5": {
+      "kind": "image",
+      "name": "Flash Image 2.5 (Nano Banana)",
+      "unit_price": {
+        "amount": 0.039,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Google"
+    },
+    "google/gemini-3-pro-image": {
+      "kind": "image",
+      "name": "Gemini 3 Pro Image (Nano Banana Pro)",
+      "unit_price": {
+        "amount": 0.134,
+        "unit": "image",
+        "minimum": true,
+        "detail": "1K or 2K"
+      },
+      "notes": "Google"
+    },
+    "black-forest-labs/FLUX.1.1-pro": {
+      "kind": "image",
+      "name": "Flux1.1 [pro]",
+      "unit_price": {
+        "amount": 0.04,
+        "unit": "megapixel"
+      },
+      "notes": "Black Forest Labs"
+    },
+    "black-forest-labs/FLUX.1-kontext-pro": {
+      "kind": "image",
+      "name": "Flux.1 Kontext [pro]",
+      "unit_price": {
+        "amount": 0.04,
+        "unit": "megapixel"
+      },
+      "notes": "Black Forest Labs"
+    },
+    "black-forest-labs/FLUX.1-kontext-max": {
+      "kind": "image",
+      "name": "Flux.1 Kontext [max]",
+      "unit_price": {
+        "amount": 0.08,
+        "unit": "megapixel"
+      },
+      "notes": "Black Forest Labs"
+    },
+    "black-forest-labs/FLUX.2-pro": {
+      "kind": "image",
+      "name": "FLUX.2 [pro]",
+      "unit_price": {
+        "amount": 0.03,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Black Forest Labs"
+    },
+    "black-forest-labs/FLUX.2-dev": {
+      "kind": "image",
+      "name": "FLUX.2 [dev]",
+      "unit_price": {
+        "amount": 0.0154,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Black Forest Labs"
+    },
+    "black-forest-labs/FLUX.2-flex": {
+      "kind": "image",
+      "name": "FLUX.2 [flex]",
+      "unit_price": {
+        "amount": 0.03,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Black Forest Labs"
+    },
+    "ByteDance-Seed/Seedream-3.0": {
+      "kind": "image",
+      "name": "Seedream 3.0",
+      "unit_price": {
+        "amount": 0.018,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "ByteDance"
+    },
+    "ByteDance-Seed/Seedream-4.0": {
+      "kind": "image",
+      "name": "Seedream 4.0",
+      "unit_price": {
+        "amount": 0.03,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "ByteDance"
+    },
+    "ByteDance/Seedream-5.0-lite": {
+      "kind": "image",
+      "name": "Seedream 5.0 Lite",
+      "unit_price": {
+        "amount": 0.035,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "ByteDance"
+    },
+    "Qwen/Qwen-Image": {
+      "kind": "image",
+      "name": "Qwen Image",
+      "unit_price": {
+        "amount": 0.0058,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Qwen"
+    },
+    "RunDiffusion/Juggernaut-pro-flux": {
+      "kind": "image",
+      "name": "Juggernaut Pro Flux",
+      "unit_price": {
+        "amount": 0.0049,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "RunDiffusion"
+    },
+    "Rundiffusion/Juggernaut-Lightning-Flux": {
+      "kind": "image",
+      "name": "Juggernaut Lightning Flux",
+      "unit_price": {
+        "amount": 0.0017,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "RunDiffusion"
+    },
+    "ideogram/ideogram-3.0": {
+      "kind": "image",
+      "name": "Ideogram 3.0",
+      "unit_price": {
+        "amount": 0.06,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Ideogram"
+    },
+    "stabilityai/stable-diffusion-xl-base-1.0": {
+      "kind": "image",
+      "name": "SD XL",
+      "unit_price": {
+        "amount": 0.0019,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Stability AI"
+    },
+    "black-forest-labs/FLUX.2-max": {
+      "kind": "image",
+      "name": "FLUX.2 [max]",
+      "unit_price": {
+        "amount": 0.07,
+        "unit": "megapixel",
+        "detail": "50 steps"
+      },
+      "notes": "Black Forest Labs"
+    },
+    "google/flash-image-3.1": {
+      "kind": "image",
+      "name": "Gemini 3.1 Flash Image (Nano Banana 2)",
+      "unit_price": {
+        "amount": 0.04657,
+        "unit": "image",
+        "minimum": true,
+        "detail": "512×512"
+      },
+      "notes": "Google"
+    },
+    "openai/gpt-image-1.5": {
+      "kind": "image",
+      "name": "GPT Image 1.5",
+      "unit_price": {
+        "amount": 0.034,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "OpenAI"
+    },
+    "Qwen/Qwen-Image-2.0": {
+      "kind": "image",
+      "name": "Qwen Image 2.0",
+      "unit_price": {
+        "amount": 0.035,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Qwen"
+    },
+    "Qwen/Qwen-Image-2.0-Pro": {
+      "kind": "image",
+      "name": "Qwen Image 2.0 Pro",
+      "unit_price": {
+        "amount": 0.075,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Qwen"
+    },
+    "Wan-AI/Wan2.6-image": {
+      "kind": "image",
+      "name": "Wan 2.6 Image",
+      "unit_price": {
+        "amount": 0.03,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Wan-AI"
+    },
+    "ideogram/ideogram-4.0": {
+      "kind": "image",
+      "name": "Ideogram 4.0",
+      "unit_price": {
+        "amount": 0.06,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "ideogram"
+    },
+    "openai/gpt-image-2": {
+      "kind": "image",
+      "name": "GPT Image 2",
+      "unit_price": {
+        "amount": 0.053,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "OpenAI"
+    },
+    "google/flash-image-3.1-lite": {
+      "kind": "image",
+      "name": "Gemini 3.1 Flash-Lite Image (Nano Banana 2 Lite)",
+      "unit_price": {
+        "amount": 0.069,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Google"
+    },
+    "prunaai/p-image-ideogram": {
+      "kind": "image",
+      "name": "P-Image-Ideogram",
+      "unit_price": {
+        "amount": 0.00225,
+        "unit": "image",
+        "minimum": true
+      },
+      "notes": "Pruna AI"
+    },
+    "minimax/video-01-director": {
+      "kind": "video",
+      "name": "MiniMax 01 Director",
+      "unit_price": {
+        "amount": 0.28,
+        "unit": "video",
+        "detail": "720p / 5s"
+      },
+      "notes": "MiniMax"
+    },
+    "minimax/hailuo-02": {
+      "kind": "video",
+      "name": "MiniMax Hailuo 02",
+      "unit_price": {
+        "amount": 0.49,
+        "unit": "video",
+        "detail": "768p / 10s"
+      },
+      "notes": "MiniMax"
+    },
+    "ByteDance/Seedance-1.0-pro": {
+      "kind": "video",
+      "name": "Seedance 1.0 Pro",
+      "unit_price": {
+        "amount": 0.57,
+        "unit": "video",
+        "detail": "1080p / 5s"
+      },
+      "notes": "ByteDance"
+    },
+    "pixverse/pixverse-v5": {
+      "kind": "video",
+      "name": "PixVerse v5",
+      "unit_price": {
+        "amount": 0.3,
+        "unit": "video",
+        "detail": "1080p / 5s"
+      },
+      "notes": "PixVerse"
+    },
+    "vidu/vidu-q1": {
+      "kind": "video",
+      "name": "Vidu Q1",
+      "unit_price": {
+        "amount": 0.22,
+        "unit": "video",
+        "detail": "1080p / 5s"
+      },
+      "notes": "Vidu"
+    },
+    "pixverse/pixverse-v5.6": {
+      "kind": "video",
+      "name": "PixVerse v5.6",
+      "unit_price": {
+        "amount": 0.1326,
+        "unit": "video"
+      },
+      "notes": "PixVerse"
+    },
+    "Wan-AI/wan2.7-t2v": {
+      "kind": "video",
+      "name": "Wan 2.7 T2V",
+      "unit_price": {
+        "amount": 0.1,
+        "unit": "video"
+      },
+      "notes": "Wan-AI"
+    },
+    "vidu/vidu-q3": {
+      "kind": "video",
+      "name": "Vidu Q3",
+      "unit_price": {
+        "amount": 0.0975,
+        "unit": "video"
+      },
+      "notes": "Vidu"
+    },
+    "vidu/vidu-q3-turbo": {
+      "kind": "video",
+      "name": "Vidu Q3 Turbo",
+      "unit_price": {
+        "amount": 0.195,
+        "unit": "video"
+      },
+      "notes": "Vidu"
+    },
+    "Wan-AI/wan2.7-i2v": {
+      "kind": "video",
+      "name": "Wan 2.7 I2V",
+      "unit_price": {
+        "amount": 0.1,
+        "unit": "video"
+      },
+      "notes": "Wan-AI"
+    },
+    "Wan-AI/wan2.7-r2v": {
+      "kind": "video",
+      "name": "Wan 2.7 R2V",
+      "unit_price": {
+        "amount": 0.1,
+        "unit": "video"
+      },
+      "notes": "Wan-AI"
+    },
+    "pixverse/pixverse-v6": {
+      "kind": "video",
+      "name": "PixVerse v6",
+      "unit_price": {
+        "amount": 0.09,
+        "unit": "video"
+      },
+      "notes": "PixVerse"
+    },
+    "alibaba/happyhorse-1.0-t2v": {
+      "kind": "video",
+      "name": "HappyHorse 1.0 T2V",
+      "unit_price": {
+        "amount": 0.24,
+        "unit": "video"
+      },
+      "notes": "Alibaba"
+    },
+    "ByteDance/Seedance-2.0": {
+      "kind": "video",
+      "name": "Seedance 2.0",
+      "unit_price": {
+        "amount": 0.16,
+        "unit": "video"
+      },
+      "notes": "ByteDance"
+    },
+    "alibaba/happyhorse-1.0-i2v": {
+      "kind": "video",
+      "name": "HappyHorse 1.0 I2V",
+      "unit_price": {
+        "amount": 0.24,
+        "unit": "video"
+      },
+      "notes": "Alibaba"
+    },
+    "alibaba/happyhorse-1.0-r2v": {
+      "kind": "video",
+      "name": "HappyHorse 1.0 R2V",
+      "unit_price": {
+        "amount": 0.24,
+        "unit": "video"
+      },
+      "notes": "Alibaba"
+    },
+    "google/veo-3.1": {
+      "kind": "video",
+      "name": "Veo 3.1",
+      "unit_price": {
+        "amount": 0.08,
+        "unit": "video"
+      },
+      "notes": "Google"
+    },
+    "google/veo-3.1-lite": {
+      "kind": "video",
+      "name": "Veo 3.1 Lite",
+      "unit_price": {
+        "amount": 0.05,
+        "unit": "video"
+      },
+      "notes": "Google"
+    },
+    "alibaba/happyhorse-1.1-i2v": {
+      "kind": "video",
+      "name": "HappyHorse 1.1 I2V",
+      "unit_price": {
+        "amount": 0.14,
+        "unit": "video"
+      },
+      "notes": "Alibaba"
+    },
+    "alibaba/happyhorse-1.1-r2v": {
+      "kind": "video",
+      "name": "HappyHorse 1.1 R2V",
+      "unit_price": {
+        "amount": 0.14,
+        "unit": "video"
+      },
+      "notes": "Alibaba"
+    },
+    "alibaba/happyhorse-1.1-t2v": {
+      "kind": "video",
+      "name": "HappyHorse 1.1 T2V",
+      "unit_price": {
+        "amount": 0.14,
+        "unit": "video"
+      },
+      "notes": "Alibaba"
+    },
+    "black-forest-labs/FLUX-3": {
+      "kind": "video",
+      "name": "FLUX 3",
+      "unit_price": {
+        "amount": 0.17,
+        "unit": "video"
+      },
+      "notes": "Black Forest Labs"
+    },
+    "ByteDance/Seedance-2.5": {
+      "kind": "video",
+      "name": "Seedance 2.5",
+      "unit_price": {
+        "amount": 0.115,
+        "unit": "video"
+      },
+      "notes": "ByteDance"
+    },
+    "ByteDance/Seedance-1.0-lite": {
+      "kind": "video",
+      "name": "Seedance 1.0 Lite",
+      "unit_price": {
+        "amount": 0.143,
+        "unit": "video",
+        "detail": "720p / 5s"
+      },
+      "notes": "ByteDance"
+    },
+    "MiniMaxAI/MiniMax-H3": {
+      "kind": "video",
+      "name": "MiniMax H3",
+      "unit_price": {
+        "amount": 0.1391,
+        "unit": "video",
+        "detail": "2k / 1s"
+      },
+      "notes": "MiniMax"
+    },
+    "canopylabs/orpheus-3b-0.1-ft": {
+      "kind": "tts",
+      "name": "Orpheus 3B",
+      "unit_price": {
+        "amount": 15.0,
+        "unit": "million_characters"
+      },
+      "notes": "Canopy Labs"
+    },
+    "hexgrad/Kokoro-82M": {
+      "kind": "tts",
+      "name": "Kokoro",
+      "unit_price": {
+        "amount": 4.0,
+        "unit": "million_characters"
+      },
+      "notes": "Kokoro"
+    },
+    "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice": {
+      "kind": "tts",
+      "name": "Qwen3 TTS 12Hz 1.7B CustomVoice",
+      "unit_price": {
+        "amount": 4.0,
+        "unit": "million_characters"
+      },
+      "notes": "Qwen"
+    },
+    "cartesia/sonic-3": {
+      "kind": "tts",
+      "name": "Cartesia Sonic 3",
+      "unit_price": {
+        "amount": 65.0,
+        "unit": "million_characters"
+      },
+      "notes": "Cartesia"
+    },
+    "cartesia/sonic-2": {
+      "kind": "tts",
+      "name": "Cartesia Sonic 2",
+      "unit_price": {
+        "amount": 65.0,
+        "unit": "million_characters"
+      },
+      "notes": "Cartesia"
+    },
+    "cartesia/sonic": {
+      "kind": "tts",
+      "name": "Cartesia Sonic",
+      "unit_price": {
+        "amount": 65.0,
+        "unit": "million_characters"
+      },
+      "notes": "Cartesia"
+    },
+    "openai/whisper-large-v3": {
+      "kind": "stt",
+      "name": "Whisper Large v3",
+      "unit_price": {
+        "amount": 0.0015,
+        "unit": "audio_minute"
+      },
+      "notes": "OpenAI"
+    },
+    "nvidia/parakeet-tdt-0.6b-v3": {
+      "kind": "stt",
+      "name": "Parakeet TDT 0.6B v3",
+      "unit_price": {
+        "amount": 0.0015,
+        "unit": "audio_minute"
+      },
+      "notes": "NVIDIA"
+    },
+    "nvidia/nemotron-3-asr-streaming-0.6b": {
+      "kind": "stt",
+      "name": "NVIDIA Nemotron 3 ASR Streaming 0.6B",
+      "unit_price": {
+        "amount": 0.0015,
+        "unit": "audio_minute"
+      },
+      "notes": "NVIDIA"
+    },
+    "nvidia/nemotron-3.5-asr-streaming-0.6b": {
+      "kind": "stt",
+      "name": "NVIDIA Nemotron 3.5 ASR Streaming 0.6B",
+      "unit_price": {
+        "amount": 0.0015,
+        "unit": "audio_minute"
+      },
+      "notes": "NVIDIA"
+    }
+  }
+}

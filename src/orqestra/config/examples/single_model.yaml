@@ -1,0 +1,7 @@
+llm:
+  model: openai:gpt-4o
+  temperature: 0.2
+  max_tokens: 1000
+  api_key: ${OPENAI_API_KEY}
+  timeout: 30
+  retries: 2

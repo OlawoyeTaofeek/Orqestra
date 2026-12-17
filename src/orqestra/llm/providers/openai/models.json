@@ -1,0 +1,851 @@
+{
+  "provider": "openai",
+  "verified_on": "2026-10-12",
+  "source": "https://developers.openai.com/api/docs/models/all, each model's page under /api/docs/models/<id>, /api/docs/pricing and /api/docs/deprecations",
+  "notes": "Every OpenAI model that is not deprecated: not tagged Deprecated on its own page, and not on the deprecations page. Standard-tier prices; Batch, Flex, Fast and regional uplifts are not recorded. Where a 1.05M-token model states a long-prompt rule (over 272,000 input tokens: 2x input, 1.5x output for the whole request) it is applied as a price tier. temperature=false is set on reasoning models (they do not accept it); OpenAI's model pages do not list it. Only chat models work with LLM.chat: image, realtime, speech-to-text, embedding and moderation models are recorded for completeness and are refused by chat() with an explanation. Realtime and live models are billed per minute or per audio token, so their unit_price is the headline rate and the notes carry the rest.",
+  "models": {
+    "gpt-6-astra": {
+      "name": "GPT-6 Astra",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 10.0,
+        "output": 50.0,
+        "cached_input": 1.0,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 20.0,
+            "output": 75.0,
+            "cached_input": 2.0,
+            "cache_write": 25.0
+          }
+        ],
+        "cache_write": 12.5
+      }
+    },
+    "gpt-6.1-sol": {
+      "name": "GPT-6.1 Sol",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 2.0,
+        "output": 10.0,
+        "cached_input": 0.1,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 4.0,
+            "output": 15.0,
+            "cached_input": 0.2,
+            "cache_write": 5.0
+          }
+        ],
+        "cache_write": 2.5
+      },
+      "notes": "Promotional pricing is available at least through 2026-11-21 (see the pricing page)."
+    },
+    "gpt-6-luna": {
+      "name": "GPT-6 Luna",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 0.1,
+        "output": 0.5,
+        "cached_input": 0.01,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 0.2,
+            "output": 0.75,
+            "cached_input": 0.02,
+            "cache_write": 0.25
+          }
+        ],
+        "cache_write": 0.125
+      }
+    },
+    "gpt-6-sol": {
+      "name": "GPT-6 Sol",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 2.0,
+        "output": 10.0,
+        "cached_input": 0.2,
+        "cache_write": 2.5,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 4.0,
+            "output": 15.0,
+            "cached_input": 0.4,
+            "cache_write": 5.0
+          }
+        ]
+      },
+      "notes": "Built for complex coding and agentic workflows. GPT-6.1 Sol is the newer Sol. Prompts over 272,000 input tokens are billed at 2x input and 1.5x output for the whole request."
+    },
+    "gpt-5.6-sol": {
+      "name": "GPT-5.6 Sol",
+      "aliases": [
+        "gpt-5.6"
+      ],
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 4.0,
+        "output": 20.0,
+        "cached_input": 0.4,
+        "cache_write": 5.0,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 8.0,
+            "output": 30.0,
+            "cached_input": 0.8,
+            "cache_write": 10.0
+          }
+        ]
+      },
+      "notes": "Prompts over 272,000 input tokens are billed at 2x input and 1.5x output for the whole request."
+    },
+    "gpt-5.6-terra": {
+      "name": "GPT-5.6 Terra",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 2.0,
+        "output": 12.0,
+        "cached_input": 0.2,
+        "cache_write": 2.5,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 4.0,
+            "output": 18.0,
+            "cached_input": 0.4,
+            "cache_write": 5.0
+          }
+        ]
+      },
+      "notes": "Cache-write rate is the documented 1.25x of the input rate. Prompts over 272,000 input tokens are billed at 2x input and 1.5x output for the whole request."
+    },
+    "gpt-5.6-luna": {
+      "name": "GPT-5.6 Luna",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 0.2,
+        "output": 1.2,
+        "cached_input": 0.02,
+        "cache_write": 0.25,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 0.4,
+            "output": 1.8,
+            "cached_input": 0.04,
+            "cache_write": 0.5
+          }
+        ]
+      },
+      "notes": "Cache-write rate is the documented 1.25x of the input rate. Prompts over 272,000 input tokens are billed at 2x input and 1.5x output for the whole request."
+    },
+    "gpt-5.6-cyber": {
+      "name": "GPT-5.6 Cyber",
+      "context_window": 400000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "pricing": {
+        "input": 12.5,
+        "output": 75.0,
+        "cached_input": 1.25,
+        "cache_write": 15.625,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 25.0,
+            "output": 112.5,
+            "cached_input": 2.5,
+            "cache_write": 31.25
+          }
+        ]
+      },
+      "notes": "Restricted: needs separate approval through OpenAI's Daybreak program. The model page says prompts over 272,000 input tokens cost 2x input and 1.5x output; the pricing page lists no long-context tier, so none is applied here."
+    },
+    "gpt-5.5": {
+      "name": "GPT-5.5",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "pricing": {
+        "input": 5.0,
+        "output": 30.0,
+        "cached_input": 0.5,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 10.0,
+            "output": 45.0,
+            "cached_input": 1.0
+          }
+        ]
+      },
+      "notes": "Prompts over 272,000 input tokens are billed at 2x input and 1.5x output for the whole request. The cached-input rate is doubled with the input rate in the long tier (the page states only input and output)."
+    },
+    "gpt-5.5-pro": {
+      "name": "GPT-5.5 Pro",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "streaming": false,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "pricing": {
+        "input": 30.0,
+        "output": 180.0
+      },
+      "notes": "No streaming. No cached-input discount. The page shows no long-context rule."
+    },
+    "gpt-5.4": {
+      "name": "GPT-5.4",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "pricing": {
+        "input": 2.5,
+        "output": 15.0,
+        "cached_input": 0.25,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 5.0,
+            "output": 22.5,
+            "cached_input": 0.5
+          }
+        ]
+      },
+      "notes": "Prompts over 272,000 input tokens are billed at 2x input and 1.5x output for the whole request."
+    },
+    "gpt-5.4-pro": {
+      "name": "GPT-5.4 Pro",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": false,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "pricing": {
+        "input": 30.0,
+        "output": 180.0,
+        "tiers": [
+          {
+            "above_input_tokens": 272000,
+            "input": 60.0,
+            "output": 270.0
+          }
+        ]
+      },
+      "notes": "No structured outputs. No cached-input rate is shown. Prompts over 272,000 input tokens are billed at 2x input and 1.5x output for the whole request."
+    },
+    "gpt-5.4-mini": {
+      "name": "GPT-5.4 Mini",
+      "context_window": 400000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "pricing": {
+        "input": 0.75,
+        "output": 4.5,
+        "cached_input": 0.075
+      }
+    },
+    "gpt-5.2": {
+      "name": "GPT-5.2",
+      "context_window": 400000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "pricing": {
+        "input": 1.75,
+        "output": 14.0,
+        "cached_input": 0.175
+      },
+      "notes": "Previous flagship; OpenAI recommends GPT-6 Astra."
+    },
+    "gpt-5.2-pro": {
+      "name": "GPT-5.2 Pro",
+      "context_window": 400000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": false,
+        "reasoning": true,
+        "temperature": false
+      },
+      "reasoning_efforts": [
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "pricing": {
+        "input": 21.0,
+        "output": 168.0
+      },
+      "notes": "No structured outputs. No cached-input rate is shown."
+    },
+    "gpt-4.1": {
+      "name": "GPT-4.1",
+      "context_window": 1047576,
+      "max_output_tokens": 32768,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input": 2.0,
+        "output": 8.0,
+        "cached_input": 0.5
+      }
+    },
+    "gpt-4.1-mini": {
+      "name": "GPT-4.1 Mini",
+      "context_window": 1047576,
+      "max_output_tokens": 32768,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input": 0.4,
+        "output": 1.6,
+        "cached_input": 0.1
+      }
+    },
+    "gpt-4o": {
+      "name": "GPT-4o",
+      "context_window": 128000,
+      "max_output_tokens": 16384,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input": 2.5,
+        "output": 10.0,
+        "cached_input": 1.25
+      },
+      "notes": "The snapshot gpt-4o-2024-05-13 is deprecated; the alias and the 2024-08-06 and 2024-11-20 snapshots are not."
+    },
+    "gpt-4o-mini": {
+      "name": "GPT-4o Mini",
+      "context_window": 128000,
+      "max_output_tokens": 16384,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input": 0.15,
+        "output": 0.6,
+        "cached_input": 0.075
+      }
+    },
+    "chat-latest": {
+      "name": "Chat Latest",
+      "context_window": 400000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "tools": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input": 5.0,
+        "output": 30.0,
+        "cached_input": 0.5
+      },
+      "notes": "The Instant model used in ChatGPT; the snapshot behind it changes regularly. OpenAI recommends GPT-6 Astra for production API use."
+    },
+    "gpt-rosalind-research": {
+      "name": "GPT-Rosalind",
+      "pricing": {
+        "input": 5.0,
+        "output": 25.0,
+        "cached_input": 0.5
+      },
+      "notes": "Life-sciences reasoning for approved organizations only; billing began 2026-10-05. Context window, limits and features are not published, so requests are not pre-checked."
+    },
+    "gpt-oss-120b": {
+      "name": "gpt-oss-120b",
+      "context_window": 131072,
+      "max_output_tokens": 131072,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "notes": "Open-weight (Apache 2.0), also served by the OpenAI API. 117B total / 5.1B active parameters. OpenAI lists no price for it."
+    },
+    "gpt-oss-20b": {
+      "name": "gpt-oss-20b",
+      "context_window": 131072,
+      "max_output_tokens": 131072,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "notes": "Open-weight (Apache 2.0), also served by the OpenAI API. Medium-sized, low-latency model. OpenAI lists no price for it."
+    },
+    "gpt-audio-1.5": {
+      "name": "GPT-Audio-1.5",
+      "context_window": 128000,
+      "max_output_tokens": 16384,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "audio"
+        ],
+        "output_modalities": [
+          "text",
+          "audio"
+        ],
+        "tools": true,
+        "structured_output": false
+      },
+      "pricing": {
+        "input": 2.5,
+        "output": 10.0
+      },
+      "notes": "Audio in and out through Chat Completions. The prices here are the TEXT rates; audio is $32.00 in / $64.00 out per 1M tokens, so a call with audio costs more than computed."
+    },
+    "gpt-image-2.5-sunburst": {
+      "kind": "image",
+      "name": "GPT-Image-2.5 Sunburst",
+      "unit_price": {
+        "amount": 30.0,
+        "unit": "million_tokens",
+        "detail": "image output tokens"
+      },
+      "notes": "Most capable image generation and editing; quality low/medium/high/xhigh/max/auto. Billed by tokens: image output $30.00, image input $8.00 (cached $2.00), text input $5.00 (cached $1.25) per 1M tokens; batch image output is $15.00."
+    },
+    "gpt-image-2.5-flare": {
+      "kind": "image",
+      "name": "GPT-Image-2.5 Flare",
+      "unit_price": {
+        "amount": 30.0,
+        "unit": "million_tokens",
+        "detail": "image output tokens"
+      },
+      "notes": "Fastest everyday image model; quality low/medium/high/xhigh/max/auto. Billed by tokens: image output $30.00, image input $8.00 (cached $2.00), text input $5.00 (cached $1.25) per 1M tokens; batch image output is $15.00."
+    },
+    "gpt-image-2": {
+      "kind": "image",
+      "name": "GPT-Image-2",
+      "unit_price": {
+        "amount": 30.0,
+        "unit": "million_tokens",
+        "detail": "image output tokens"
+      },
+      "notes": "Rates are those the 2.5 pages say they match; the pricing page shows only a batch row for this model. Billed by tokens: image output $30.00, image input $8.00 (cached $2.00), text input $5.00 (cached $1.25) per 1M tokens; batch image output is $15.00."
+    },
+    "gpt-live-1": {
+      "kind": "realtime",
+      "name": "GPT-Live 1",
+      "unit_price": {
+        "amount": 0.05,
+        "unit": "audio_minute",
+        "detail": "billed per second, not rounded up"
+      },
+      "notes": "Full-duplex voice sessions. Backend model and tool use are billed separately."
+    },
+    "gpt-realtime-2.1": {
+      "kind": "realtime",
+      "name": "GPT-Realtime-2.1",
+      "context_window": 128000,
+      "max_output_tokens": 32000,
+      "unit_price": {
+        "amount": 64.0,
+        "unit": "million_tokens",
+        "detail": "audio output tokens"
+      },
+      "notes": "Per 1M tokens: audio in $32.00 (cached $0.40) / out $64.00; text in $4.00 (cached $0.40) / out $24.00; image in $5.00 (cached $0.50). Reasoning model with tool use."
+    },
+    "gpt-realtime-2.1-mini": {
+      "kind": "realtime",
+      "name": "GPT-Realtime-2.1 Mini",
+      "context_window": 128000,
+      "max_output_tokens": 32000,
+      "unit_price": {
+        "amount": 20.0,
+        "unit": "million_tokens",
+        "detail": "audio output tokens"
+      },
+      "notes": "Per 1M tokens: audio in $10.00 (cached $0.30) / out $20.00; text in $0.60 (cached $0.06) / out $2.40; image in $0.80 (cached $0.08)."
+    },
+    "gpt-realtime-2": {
+      "kind": "realtime",
+      "name": "GPT-Realtime-2",
+      "context_window": 128000,
+      "max_output_tokens": 32000,
+      "unit_price": {
+        "amount": 64.0,
+        "unit": "million_tokens",
+        "detail": "audio output tokens"
+      },
+      "notes": "Per 1M tokens: audio in $32.00 (cached $0.40) / out $64.00; text in $4.00 (cached $0.40) / out $24.00; image in $5.00 (cached $0.50)."
+    },
+    "gpt-realtime-1.5": {
+      "kind": "realtime",
+      "name": "GPT-Realtime-1.5",
+      "context_window": 32000,
+      "max_output_tokens": 4096,
+      "unit_price": {
+        "amount": 64.0,
+        "unit": "million_tokens",
+        "detail": "audio output tokens"
+      },
+      "notes": "Per 1M tokens: audio in $32.00 (cached $0.40) / out $64.00; text in $4.00 (cached $0.40) / out $16.00; image in $5.00 (cached $0.50)."
+    },
+    "gpt-realtime-translate": {
+      "kind": "realtime",
+      "name": "GPT-Realtime-Translate",
+      "unit_price": {
+        "amount": 0.034,
+        "unit": "audio_minute"
+      },
+      "notes": "Streaming speech-to-speech translation."
+    },
+    "gpt-transcribe": {
+      "kind": "stt",
+      "name": "GPT-Transcribe",
+      "unit_price": {
+        "amount": 0.0045,
+        "unit": "audio_minute"
+      },
+      "notes": "High-accuracy transcription for files and realtime input."
+    },
+    "gpt-live-transcribe": {
+      "kind": "stt",
+      "name": "GPT-Live-Transcribe",
+      "unit_price": {
+        "amount": 0.017,
+        "unit": "audio_minute"
+      },
+      "notes": "Low-latency realtime transcription."
+    },
+    "gpt-realtime-whisper": {
+      "kind": "stt",
+      "name": "GPT-Realtime-Whisper",
+      "context_window": 16000,
+      "max_output_tokens": 2000,
+      "unit_price": {
+        "amount": 0.017,
+        "unit": "audio_minute"
+      },
+      "notes": "Streaming realtime transcription."
+    },
+    "text-embedding-3-large": {
+      "kind": "embedding",
+      "name": "text-embedding-3-large",
+      "unit_price": {
+        "amount": 0.13,
+        "unit": "million_tokens"
+      },
+      "notes": "Most capable embedding model."
+    },
+    "text-embedding-3-small": {
+      "kind": "embedding",
+      "name": "text-embedding-3-small",
+      "unit_price": {
+        "amount": 0.02,
+        "unit": "million_tokens"
+      },
+      "notes": "Small embedding model."
+    },
+    "text-embedding-ada-002": {
+      "kind": "embedding",
+      "name": "text-embedding-ada-002",
+      "unit_price": {
+        "amount": 0.1,
+        "unit": "million_tokens"
+      },
+      "notes": "Older embedding model."
+    },
+    "omni-moderation-latest": {
+      "kind": "moderation",
+      "name": "omni-moderation",
+      "aliases": [
+        "omni-moderation-2024-09-26"
+      ],
+      "unit_price": {
+        "amount": 0.0,
+        "unit": "million_tokens",
+        "detail": "free"
+      },
+      "notes": "Text and image moderation. OpenAI describes moderation models as free."
+    }
+  }
+}

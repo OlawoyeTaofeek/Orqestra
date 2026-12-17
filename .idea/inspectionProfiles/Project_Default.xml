@@ -1,0 +1,61 @@
+<component name="InspectionProjectProfileManager">
+  <profile version="1.0">
+    <option name="myName" value="Project Default" />
+    <inspection_tool class="PyPackageRequirementsInspection" enabled="true" level="WARNING" enabled_by_default="true">
+      <option name="ignoredPackages">
+        <list>
+          <option value="alembic" />
+          <option value="argon2-cffi" />
+          <option value="asyncpg" />
+          <option value="fastapi" />
+          <option value="gunicorn" />
+          <option value="inngest" />
+          <option value="langchain" />
+          <option value="langchain-anthropic" />
+          <option value="langchain-ollama" />
+          <option value="langchain-openai" />
+          <option value="langsmith" />
+          <option value="pgvector" />
+          <option value="prometheus-fastapi-instrumentator" />
+          <option value="pydantic-settings" />
+          <option value="pypdf" />
+          <option value="python-jose" />
+          <option value="redis" />
+          <option value="sqlalchemy" />
+          <option value="structlog" />
+          <option value="uvicorn" />
+          <option value="authlib" />
+          <option value="email-validator" />
+          <option value="ipykernel" />
+          <option value="itsdangerous" />
+          <option value="langchain-community" />
+          <option value="locust" />
+          <option value="passlib" />
+          <option value="pydantic" />
+          <option value="python-multipart" />
+        </list>
+      </option>
+    </inspection_tool>
+    <inspection_tool class="PyPep8Inspection" enabled="true" level="INFORMATION" enabled_by_default="true">
+      <option name="ignoredErrors">
+        <list>
+          <option value="E302" />
+        </list>
+      </option>
+    </inspection_tool>
+    <inspection_tool class="PyShadowingBuiltinsInspection" enabled="true" level="WEAK WARNING" enabled_by_default="true">
+      <option name="ignoredNames">
+        <list>
+          <option value="filter" />
+        </list>
+      </option>
+    </inspection_tool>
+    <inspection_tool class="PyUnresolvedReferencesInspection" enabled="true" level="WARNING" enabled_by_default="true">
+      <option name="ignoredIdentifiers">
+        <list>
+          <option value="mylib.retrieval.provider.geattr" />
+        </list>
+      </option>
+    </inspection_tool>
+  </profile>
+</component>

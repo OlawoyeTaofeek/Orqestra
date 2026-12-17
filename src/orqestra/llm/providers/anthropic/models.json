@@ -1,0 +1,415 @@
+{
+  "provider": "anthropic",
+  "verified_on": "2026-10-13",
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+  "notes": "Prices and thinking/effort rules from Anthropic's pricing, thinking and effort pages, 2026-10-13. Context window and output limits are filled in only where the model page was read (Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5, Sonnet 5 and, by the pricing page, the 1M window of 4.6). Models from the 5.x line and Opus 4.7/4.8 reject non-default temperature, top_p and top_k.",
+  "models": {
+    "claude-fable-5-1": {
+      "name": "Claude Fable 5.1",
+      "context_window": 1000000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": false,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 10,
+        "output": 50,
+        "cached_input": 0.25,
+        "cache_write": 12.5
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated."
+    },
+    "claude-opus-5-5": {
+      "name": "Claude Opus 5.5",
+      "context_window": 1000000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": false,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 4,
+        "output": 20,
+        "cached_input": 0.2,
+        "cache_write": 5
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated."
+    },
+    "claude-sonnet-5-5": {
+      "name": "Claude Sonnet 5.5",
+      "context_window": 1000000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": false,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 2,
+        "output": 10,
+        "cached_input": 0.1,
+        "cache_write": 2.5
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. thinking.type 'disabled' is rejected; reasoning='off' sends 'between_tools'."
+    },
+    "claude-haiku-5-5": {
+      "name": "Claude Haiku 5.5",
+      "context_window": 1000000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": false,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 0.1,
+        "output": 0.5,
+        "cached_input": 0.01,
+        "cache_write": 0.125,
+        "tiers": [
+          {
+            "above_input_tokens": 100000,
+            "input": 0.5,
+            "output": 2.5,
+            "cached_input": 0.05,
+            "cache_write": 0.625
+          }
+        ]
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. Prompts over 100K tokens are billed at the higher tier for the whole request."
+    },
+    "claude-sonnet-5": {
+      "name": "Claude Sonnet 5",
+      "context_window": 1000000,
+      "max_output_tokens": 128000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": false,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 2,
+        "output": 10,
+        "cached_input": 0.2,
+        "cache_write": 2.5
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated."
+    },
+    "claude-opus-5": {
+      "name": "Claude Opus 5",
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": false,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 5,
+        "output": 25,
+        "cached_input": 0.5,
+        "cache_write": 6.25
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. Context and output limits not verified."
+    },
+    "claude-opus-4-8": {
+      "name": "Claude Opus 4.8",
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": false,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 5,
+        "output": 25,
+        "cached_input": 0.5,
+        "cache_write": 6.25
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. Context and output limits not verified."
+    },
+    "claude-opus-4-7": {
+      "name": "Claude Opus 4.7",
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": false,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "pricing": {
+        "input": 5,
+        "output": 25,
+        "cached_input": 0.5,
+        "cache_write": 6.25
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. Context and output limits not verified."
+    },
+    "claude-opus-4-6": {
+      "name": "Claude Opus 4.6",
+      "context_window": 1000000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": true,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "pricing": {
+        "input": 5,
+        "output": 25,
+        "cached_input": 0.5,
+        "cache_write": 6.25
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. Output limit not verified."
+    },
+    "claude-sonnet-4-6": {
+      "name": "Claude Sonnet 4.6",
+      "context_window": 1000000,
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": true,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "pricing": {
+        "input": 3,
+        "output": 15,
+        "cached_input": 0.3,
+        "cache_write": 3.75
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. Output limit not verified."
+    },
+    "claude-opus-4-5": {
+      "name": "Claude Opus 4.5",
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": true,
+        "prompt_caching": true
+      },
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "pricing": {
+        "input": 5,
+        "output": 25,
+        "cached_input": 0.5,
+        "cache_write": 6.25
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. Limits not verified."
+    },
+    "claude-sonnet-4-5": {
+      "name": "Claude Sonnet 4.5",
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": true,
+        "prompt_caching": true
+      },
+      "pricing": {
+        "input": 3,
+        "output": 15,
+        "cached_input": 0.3,
+        "cache_write": 3.75
+      },
+      "deprecated": true,
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. Deprecated. Limits not verified."
+    },
+    "claude-haiku-4-5": {
+      "name": "Claude Haiku 4.5",
+      "capabilities": {
+        "input_modalities": [
+          "text",
+          "image",
+          "document"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "json_mode": false,
+        "parallel_tools": true,
+        "reasoning": true,
+        "temperature": true,
+        "prompt_caching": true
+      },
+      "pricing": {
+        "input": 1,
+        "output": 5,
+        "cached_input": 0.1,
+        "cache_write": 1.25
+      },
+      "notes": "cache_write is the 5-minute rate; 1-hour writes cost 2x input, so a call that writes a 1-hour cache is under-estimated. Limits not verified."
+    }
+  }
+}
