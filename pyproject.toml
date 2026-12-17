@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "orqestra"
+version = "0.1.0"
+description = "Provider-agnostic AI SDK: LLMs, tools, agents, flows, RAG, MCP and local observability."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "httpx>=0.27",
+    "pydantic>=2.6",
+    "pyyaml>=6.0",
+    "typing-extensions>=4.7",
+]
+
+[project.optional-dependencies]
+# Providers that speak plain HTTP need nothing beyond the core dependencies. These extras exist so
+# `pip install "orqestra[groq]"` is a stable instruction, and gain real dependencies only if a provider needs one.
+openai = []
+groq = []
+together = []
+ollama = []
+# Providers that need a vendor library for signing or authentication:
+bedrock = ["boto3>=1.34"]
+vertex = ["google-auth>=2.29"]
+azure = ["azure-identity>=1.16"]
+tokens = ["tiktoken>=0.7"]
+# Embeddings, images, video and speech through Hugging Face's own client (chat does not need this extra):
+huggingface = ["huggingface_hub>=1.0", "numpy", "pillow"]
+cli = ["typer>=0.12", "rich>=13", "questionary>=2"]
+ui = ["fastapi", "uvicorn"]
+rag = ["sqlite-vec"]
+mcp = ["mcp"]
+all = ["orqestra[cli,ui,rag,mcp]"]
+
+# `uv sync` installs this group by default
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio", "respx", "ruff", "mypy", "types-PyYAML", "ipykernel", "python-dotenv"]
+
+# The `orqestra` command is added back when cli/main.py exists:
+# [project.scripts]
+# orqestra = "orqestra.cli.main:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/orqestra"]
+
+[tool.mypy]
+# Files `orqestra init` copies into a user's project; they are not part of the package.
+exclude = ["src/orqestra/cli/templates/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

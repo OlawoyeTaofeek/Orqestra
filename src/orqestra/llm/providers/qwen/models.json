@@ -1,0 +1,417 @@
+{
+  "provider": "qwen",
+  "verified_on": "2026-10-28",
+  "source": "https://docs.qwencloud.com/developer-guides/getting-started/model-prices (Singapore / international, USD per million tokens)",
+  "notes": "Prices are the Singapore (international) list prices from the page above; other regions differ (Global is cheaper for most models, US and Hong Kong mostly match Singapore). Where a model has long-prompt tiers they are listed, and the whole request is billed at the higher rate above the threshold. Where thinking-mode output costs more than non-thinking (qwen-plus), the thinking rate is used so a computed cost is never below the bill. The page does not list context windows, output limits, or tool and structured-output support, so none are recorded and nothing is refused locally. Left out on purpose: the Omni and Omni-Realtime models (billed by modality, audio and text at different rates, which one input and one output price cannot express), models whose region the page did not label (kimi-k2.6, qwen3.5-ocr, qwen-vl-ocr-2024-10-28), models priced only for Beijing or Global (MiniMax-M2.5, qwen-math, qwen-doc-turbo, qwen-deep-research, glm-5, qwen2-vl), and models free for a limited time. QwQ is not on the page. A model missing here still works: its cost shows as unknown.",
+  "models": {
+    "qwen3.8-max": {
+      "name": "Qwen3.8 Max",
+      "pricing": {
+        "input": 2,
+        "output": 6
+      },
+      "aliases": [
+        "qwen3.8-max-0902"
+      ]
+    },
+    "qwen3.7-max": {
+      "name": "Qwen3.7 Max",
+      "pricing": {
+        "input": 2.5,
+        "output": 7.5
+      },
+      "aliases": [
+        "qwen3.7-max-2026-05-20",
+        "qwen3.7-max-2026-06-08",
+        "qwen3.7-max-preview",
+        "qwen3.7-max-2026-05-17"
+      ],
+      "notes": "The preview ids (qwen3.7-max-preview, qwen3.7-max-2026-05-17) run in thinking mode only."
+    },
+    "qwen-max": {
+      "name": "Qwen Max",
+      "pricing": {
+        "input": 1.6,
+        "output": 6.4
+      },
+      "notes": "Non-thinking mode only."
+    },
+    "qwen3.7-plus": {
+      "name": "Qwen3.7 Plus",
+      "pricing": {
+        "input": 0.4,
+        "output": 1.6,
+        "tiers": [
+          {
+            "above_input_tokens": 262144,
+            "input": 1.2,
+            "output": 4.8
+          }
+        ]
+      },
+      "aliases": [
+        "qwen3.7-plus-2026-05-26"
+      ]
+    },
+    "qwen3.6-plus": {
+      "name": "Qwen3.6 Plus",
+      "pricing": {
+        "input": 0.5,
+        "output": 3,
+        "tiers": [
+          {
+            "above_input_tokens": 262144,
+            "input": 2,
+            "output": 6
+          }
+        ]
+      },
+      "aliases": [
+        "qwen3.6-plus-2026-04-02"
+      ]
+    },
+    "qwen3.5-plus": {
+      "name": "Qwen3.5 Plus",
+      "pricing": {
+        "input": 0.4,
+        "output": 2.4,
+        "tiers": [
+          {
+            "above_input_tokens": 262144,
+            "input": 0.5,
+            "output": 3
+          }
+        ]
+      },
+      "aliases": [
+        "qwen3.5-plus-2026-04-20",
+        "qwen3.5-plus-2026-02-15"
+      ]
+    },
+    "qwen-plus": {
+      "name": "Qwen Plus",
+      "pricing": {
+        "input": 0.4,
+        "output": 4,
+        "tiers": [
+          {
+            "above_input_tokens": 262144,
+            "input": 1.2,
+            "output": 12
+          }
+        ]
+      },
+      "aliases": [
+        "qwen-plus-latest",
+        "qwen-plus-2025-12-01"
+      ],
+      "notes": "Output is $1.2 (up to 256K) or $3.6 (above) in non-thinking mode; the thinking rate is used here."
+    },
+    "qwen-plus-2025-07-14": {
+      "name": "Qwen Plus (2025-07-14)",
+      "pricing": {
+        "input": 0.4,
+        "output": 4
+      },
+      "aliases": [
+        "qwen-plus-2025-04-28"
+      ],
+      "notes": "Output is $1.2 in non-thinking mode; the thinking rate is used here."
+    },
+    "qwen3.8-flash": {
+      "name": "Qwen3.8 Flash",
+      "pricing": {
+        "input": 0.15,
+        "output": 0.47
+      }
+    },
+    "qwen3.7-flash": {
+      "name": "Qwen3.7 Flash",
+      "pricing": {
+        "input": 0.03,
+        "output": 0.13,
+        "tiers": [
+          {
+            "above_input_tokens": 32768,
+            "input": 0.1,
+            "output": 0.4
+          },
+          {
+            "above_input_tokens": 262144,
+            "input": 0.2,
+            "output": 0.8
+          }
+        ]
+      },
+      "aliases": [
+        "qwen3.7-flash-2026-07-15"
+      ]
+    },
+    "qwen3.6-flash": {
+      "name": "Qwen3.6 Flash",
+      "pricing": {
+        "input": 0.25,
+        "output": 1.5,
+        "tiers": [
+          {
+            "above_input_tokens": 262144,
+            "input": 1,
+            "output": 4
+          }
+        ]
+      },
+      "aliases": [
+        "qwen3.6-flash-2026-04-16"
+      ]
+    },
+    "qwen3.5-flash": {
+      "name": "Qwen3.5 Flash",
+      "pricing": {
+        "input": 0.1,
+        "output": 0.4
+      },
+      "aliases": [
+        "qwen3.5-flash-2026-02-23"
+      ]
+    },
+    "qwen-flash": {
+      "name": "Qwen Flash",
+      "pricing": {
+        "input": 0.05,
+        "output": 0.4,
+        "tiers": [
+          {
+            "above_input_tokens": 262144,
+            "input": 0.25,
+            "output": 2
+          }
+        ]
+      },
+      "aliases": [
+        "qwen-flash-2025-07-28"
+      ]
+    },
+    "qwen3-vl-plus": {
+      "name": "Qwen3 VL Plus",
+      "pricing": {
+        "input": 0.2,
+        "output": 1.6,
+        "tiers": [
+          {
+            "above_input_tokens": 32768,
+            "input": 0.3,
+            "output": 2.4
+          },
+          {
+            "above_input_tokens": 131072,
+            "input": 0.6,
+            "output": 4.8
+          }
+        ]
+      },
+      "notes": "Reads images and video."
+    },
+    "qwen-vl-ocr": {
+      "name": "Qwen VL OCR",
+      "pricing": {
+        "input": 0.07,
+        "output": 0.16
+      },
+      "aliases": [
+        "qwen-vl-ocr-2025-11-20"
+      ],
+      "notes": "Text extraction from images."
+    },
+    "qwen3-coder-flash": {
+      "name": "Qwen3 Coder Flash",
+      "pricing": {
+        "input": 0.3,
+        "output": 1.5,
+        "tiers": [
+          {
+            "above_input_tokens": 32768,
+            "input": 0.5,
+            "output": 2.5
+          },
+          {
+            "above_input_tokens": 131072,
+            "input": 0.8,
+            "output": 4
+          },
+          {
+            "above_input_tokens": 262144,
+            "input": 1.6,
+            "output": 9.6
+          }
+        ]
+      },
+      "aliases": [
+        "qwen3-coder-flash-2025-07-28"
+      ]
+    },
+    "qwen-mt-plus": {
+      "name": "Qwen MT Plus",
+      "pricing": {
+        "input": 2.46,
+        "output": 7.37
+      },
+      "notes": "Translation model."
+    },
+    "qwen-mt-flash": {
+      "name": "Qwen MT Flash",
+      "pricing": {
+        "input": 0.16,
+        "output": 0.49
+      },
+      "notes": "Translation model."
+    },
+    "qwen-mt-lite": {
+      "name": "Qwen MT Lite",
+      "pricing": {
+        "input": 0.12,
+        "output": 0.36
+      },
+      "notes": "Translation model."
+    },
+    "qwen3.8-2.4t-a95b": {
+      "name": "Qwen3.8 2.4T A95B",
+      "pricing": {
+        "input": 2,
+        "output": 6
+      }
+    },
+    "qwen3.8-27b": {
+      "name": "Qwen3.8 27B",
+      "pricing": {
+        "input": 0.5,
+        "output": 3
+      }
+    },
+    "qwen3.6-35b-a3b": {
+      "name": "Qwen3.6 35B A3B",
+      "pricing": {
+        "input": 0.375,
+        "output": 2.25
+      }
+    },
+    "qwen3.6-27b": {
+      "name": "Qwen3.6 27B",
+      "pricing": {
+        "input": 0.6,
+        "output": 3.6
+      }
+    },
+    "qwen3.5-397b-a17b": {
+      "name": "Qwen3.5 397B A17B",
+      "pricing": {
+        "input": 0.6,
+        "output": 3.6
+      }
+    },
+    "qwen3.5-122b-a10b": {
+      "name": "Qwen3.5 122B A10B",
+      "pricing": {
+        "input": 0.4,
+        "output": 3.2
+      }
+    },
+    "qwen3.5-27b": {
+      "name": "Qwen3.5 27B",
+      "pricing": {
+        "input": 0.3,
+        "output": 2.4
+      }
+    },
+    "qwen3.5-35b-a3b": {
+      "name": "Qwen3.5 35B A3B",
+      "pricing": {
+        "input": 0.25,
+        "output": 2
+      }
+    },
+    "deepseek-v4.1-flash": {
+      "name": "DeepSeek V4.1 Flash",
+      "pricing": {
+        "input": 0.3,
+        "output": 1.2
+      },
+      "aliases": [
+        "deepseek-v4.1-flash-1017"
+      ],
+      "notes": "Busy-hours rate; half price 22:00-08:00 UTC+8."
+    },
+    "deepseek-v4-pro": {
+      "name": "DeepSeek V4 Pro",
+      "pricing": {
+        "input": 2.4,
+        "output": 4.8
+      }
+    },
+    "deepseek-v4-pro-0813": {
+      "name": "DeepSeek V4 Pro (0813)",
+      "pricing": {
+        "input": 1.32,
+        "output": 3.96
+      },
+      "notes": "Busy-hours rate; half price 22:00-08:00 UTC+8."
+    },
+    "deepseek-v4-flash-0731": {
+      "name": "DeepSeek V4 Flash (0731)",
+      "pricing": {
+        "input": 0.44,
+        "output": 1.32
+      },
+      "notes": "Busy-hours rate; half price 22:00-08:00 UTC+8."
+    },
+    "kimi-k3": {
+      "name": "Kimi K3",
+      "pricing": {
+        "input": 3,
+        "output": 15
+      }
+    },
+    "kimi-k2.7-code": {
+      "name": "Kimi K2.7 Code",
+      "pricing": {
+        "input": 0.95,
+        "output": 4
+      }
+    },
+    "glm-5.3": {
+      "name": "GLM-5.3",
+      "pricing": {
+        "input": 1.4,
+        "output": 4.4
+      }
+    },
+    "glm-5.3-prime": {
+      "name": "GLM-5.3 Prime",
+      "pricing": {
+        "input": 2.8,
+        "output": 8.8
+      }
+    },
+    "glm-5.2": {
+      "name": "GLM-5.2",
+      "pricing": {
+        "input": 1.4,
+        "output": 4.4
+      }
+    },
+    "glm-5.2-fast-preview": {
+      "name": "GLM-5.2 Fast (preview)",
+      "pricing": {
+        "input": 2.8,
+        "output": 8.8
+      }
+    },
+    "glm-5.1": {
+      "name": "GLM-5.1",
+      "pricing": {
+        "input": 1.4,
+        "output": 4.4
+      },
+      "notes": "Context up to 200K tokens."
+    }
+  }
+}

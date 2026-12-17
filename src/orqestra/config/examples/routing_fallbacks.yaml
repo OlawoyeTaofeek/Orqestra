@@ -1,0 +1,52 @@
+llm:
+  # shared defaults, applied to every model below unless overridden
+  temperature: 0.2
+  max_tokens: 1000
+  timeout: 30
+
+  models:
+    - id: cheap
+      model: deepseek:deepseek-chat
+      api_key: ${DEEPSEEK_API_KEY}
+
+    - id: balanced
+      model: openai:gpt-4o-mini
+      api_key: ${OPENAI_API_KEY}
+
+    - id: strong
+      model: openai:gpt-4o
+      api_key: ${OPENAI_API_KEY}
+      temperature: 0.1              # per-model override
+
+    - id: backup
+      model: anthropic:claude-sonnet-4-5
+      api_key: ${ANTHROPIC_API_KEY}
+
+  # 1. ROUTING: choose the first model to try
+  routing:
+    strategy: cost                  # cost | priority | (later: rules, latency)
+    filter:                         # models failing these are skipped before any call
+      capabilities: auto            # skip models lacking tools/vision/context the request needs
+    max_cost_per_request: 0.05      # USD; skip models whose estimated cost exceeds this
+    prefer: [cheap, balanced]       # optional: restrict or order the candidates; the rest are fallback-only
+
+  # 2. RETRY: same model, transient failures only
+  retry:
+    max_attempts: 3                 # total tries per model (1 call + 2 retries)
+    backoff: exponential
+    initial_delay: 1                # seconds
+    max_delay: 20
+    jitter: true
+    respect_retry_after: true       # honor the provider's Retry-After header
+    retry_on: [rate_limit, timeout, server_error, connection_error]
+
+  # 3. FALLBACK: next model after retries are exhausted
+  fallback:
+    enabled: true
+    order: cost                     # cost = next cheapest | list = explicit [balanced, strong, backup]
+    on: [rate_limit, timeout, server_error, connection_error, auth_error, context_length]
+    max_models: 4                   # never try more than this many per request
+    cooldown: 60                    # seconds to skip a model after it exhausts retries
+
+  # stop everything with a clear error if all candidates fail
+  on_all_failed: raise              # raise | return_error

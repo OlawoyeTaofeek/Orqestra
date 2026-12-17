@@ -1,0 +1,4 @@
+{
+  "provider": "azure_openai",
+  "models": {}
+}

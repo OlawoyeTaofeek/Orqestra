@@ -1,0 +1,14 @@
+# orqestra.yaml: project manifest
+name: my-agent
+entrypoint: agent:agent        # module:variable
+
+llm:
+  model: openai:gpt-4o
+  api_key: ${OPENAI_API_KEY}   # always an env reference, never a plaintext key
+
+tracing:
+  mode: offline                # offline | connected
+  database: .orqestra/local.db
+
+# deploy:                      # used by `orqestra deploy` (later)
+#   region: af-south-1

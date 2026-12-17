@@ -1,0 +1,92 @@
+# llm.yml  (or put this under an `llm:` key in orqestra.yaml)
+# Secrets are never written here: use ${ENV_VAR} references.
+# Write references in block style (key: value on its own line) or in quotes:
+# inside {...} a bare ${VAR} is invalid YAML.
+llm:
+  # shared defaults, applied to every model below unless overridden
+  temperature: 0.2
+  max_tokens: 1000
+  timeout: 30
+
+  models:
+    - id: cheap
+      model: deepseek:deepseek-chat
+      api_key: ${DEEPSEEK_API_KEY}
+
+    - id: balanced
+      model: openai:gpt-4o-mini
+      api_key: ${OPENAI_API_KEY}
+
+    - id: strong
+      model: openai:gpt-4o
+      api_key: ${OPENAI_API_KEY}
+      temperature: 0.1              # per-model override
+
+    - id: backup
+      model: anthropic:claude-sonnet-4-5
+      api_key: ${ANTHROPIC_API_KEY}
+
+  # 1. ROUTING: choose the first model to try
+  routing:
+    strategy: cost                  # cost | priority
+    filter:                         # models failing these are skipped before any call
+      capabilities: auto            # skip models lacking tools/vision/context the request needs
+    max_cost_per_request: 0.05      # USD; skip models whose estimated cost exceeds this
+    prefer: [cheap, balanced]       # candidates for the first attempt; the rest are fallback-only
+
+  # 2. RETRY: same model, transient failures only
+  retry:
+    max_attempts: 3                 # total tries per model (1 call + 2 retries)
+    backoff: exponential
+    initial_delay: 1                # seconds
+    max_delay: 20
+    jitter: true
+    respect_retry_after: true       # honor the provider's Retry-After header
+    retry_on: [rate_limit, timeout, server_error, connection_error]   # or: auto
+
+  # 3. FALLBACK: next model after retries are exhausted
+  fallback:
+    enabled: true
+    order: cost                     # cost | priority | explicit list [balanced, strong, backup]
+    on: [rate_limit, timeout, server_error, connection_error, auth_error, context_length]   # or: auto
+    max_models: 4                   # never try more than this many per request
+    cooldown: 60                    # seconds to skip a model after it exhausts retries
+
+  # stop with a clear error if all candidates fail
+  on_all_failed: raise              # raise | return_error
+
+# Optional sections in the same file or in orqestra.yaml:
+budget:
+  max_cost_usd: 1.0
+  warn_at: 0.8
+telemetry:
+  capture_content: false
+
+# ---------------------------------------------------------------------------------------------
+# Hugging Face, Qwen and live prices (add these keys under `llm:` and `providers:` as needed)
+# ---------------------------------------------------------------------------------------------
+# llm:
+#   models:
+#     - id: open-fast
+#       model: huggingface:openai/gpt-oss-120b            # Hub id; add :fastest (default), :cheapest, :preferred or :<backend>
+#       api_key: ${HF_TOKEN}
+#     - id: open-cheap
+#       model: huggingface:openai/gpt-oss-120b:cheapest
+#       api_key: ${HF_TOKEN}
+#     - id: qwen
+#       model: qwen:qwen-plus
+#       api_key: ${DASHSCOPE_API_KEY}                      # a key only works in the region it was created in
+#
+# providers:
+#   huggingface:
+#     api_key: ${HF_TOKEN}
+#     timeout: 60
+#     options:                                             # used by oq.embed / oq.image / oq.speak / oq.transcribe / oq.video
+#       provider: auto                                     # "auto" lets Hugging Face choose a backend, or name one: fal-ai, together, groq ...
+#       bill_to: my-organisation                           # optional: bill an organisation instead of yourself
+#   qwen:
+#     region: intl                                         # intl (Singapore, default) | us | cn (Beijing) | hk (Hong Kong)
+#
+# Live prices: providers that publish them (OpenRouter, Together, Hugging Face) can be asked once at start-up:
+#     await llm.arefresh_prices()        # or llm.refresh_prices() in a plain script
+# Order of truth for a price: your input_cost_per_mtok / output_cost_per_mtok, then the live list, then the shipped models.json.

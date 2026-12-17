@@ -1,0 +1,8 @@
+{
+  "provider": "ollama",
+  "verified_on": "2026-10-11",
+  "source": "Ollama runs models on your own hardware",
+  "notes": "Every model is free to call, so unlisted models are priced at zero. Capabilities depend on the model you pulled and its template, so none are listed and nothing is refused locally.",
+  "unlisted_pricing": {"input": 0.0, "output": 0.0},
+  "models": {}
+}

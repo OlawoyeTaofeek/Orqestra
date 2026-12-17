@@ -1,0 +1,19 @@
+{
+  "provider": "xai",
+  "verified_on": "2026-10-11",
+  "source": "https://docs.x.ai/docs/models; tool and structured-output support from OpenRouter's public model listing",
+  "notes": "grok-4.7 charges more for prompts over 200,000 tokens, but that rate was not available when this file was written. Rather than under-report, the price is marked valid only up to 200,000 prompt tokens: above that the cost is unknown (None).",
+  "models": {
+    "grok-4.7": {
+      "name": "Grok 4.7",
+      "context_window": 500000,
+      "capabilities": {
+        "input_modalities": ["text", "image"],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true
+      },
+      "pricing": {"input": 2.0, "output": 6.0, "cached_input": 0.5, "valid_up_to_input_tokens": 200000}
+    }
+  }
+}

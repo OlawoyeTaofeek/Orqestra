@@ -1,0 +1,35 @@
+{
+  "provider": "deepseek",
+  "verified_on": "2026-10-11",
+  "source": "https://api-docs.deepseek.com/quick_start/pricing",
+  "notes": "DeepSeek charges half price off-peak (outside 01:00-04:00 and 06:00-10:00 UTC on weekdays). The rates here are the peak rates, so a computed cost is never below the bill. The docs list 'JSON output' (valid JSON), not JSON-schema output, so structured_output is false.",
+  "models": {
+    "deepseek-flash": {
+      "name": "DeepSeek V4.1 Flash",
+      "aliases": ["deepseek-v4-flash", "deepseek-v4-flash-vision-exp"],
+      "context_window": 1000000,
+      "max_output_tokens": 384000,
+      "capabilities": {
+        "input_modalities": ["text", "image"],
+        "tools": true,
+        "structured_output": false,
+        "json_mode": true,
+        "reasoning": true
+      },
+      "pricing": {"input": 0.3, "output": 1.2, "cached_input": 0.006}
+    },
+    "deepseek-v4-pro": {
+      "name": "DeepSeek V4 Pro (0813)",
+      "context_window": 1000000,
+      "max_output_tokens": 384000,
+      "capabilities": {
+        "input_modalities": ["text"],
+        "tools": true,
+        "structured_output": false,
+        "json_mode": true,
+        "reasoning": true
+      },
+      "pricing": {"input": 1.32, "output": 3.96, "cached_input": 0.044}
+    }
+  }
+}

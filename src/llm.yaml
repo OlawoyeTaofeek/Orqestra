@@ -1,0 +1,22 @@
+llm:
+  temperature: 0.2
+  max_tokens: 2048
+  timeout: 60
+  models:
+    - id: broken
+      model: together:this-model-does-not-exist-xyz
+      api_key: ${TOGETHER_API_KEY}
+    - id: flash
+      model: together:deepseek-ai/DeepSeek-V4.1-Flash
+      api_key: ${TOGETHER_API_KEY}
+      provider_options:
+        together:
+          reasoning:
+            enabled: false
+  routing:
+    strategy: priority
+  retry:
+    max_attempts: 2
+  fallback:
+    order: priority
+    cooldown: 60

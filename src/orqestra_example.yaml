@@ -1,0 +1,39 @@
+llm:
+  default: smart
+  timeout: 60                     # seconds per request
+
+  models:
+    - id: fast
+      model: openai:gpt-5-mini
+    - id: smart
+      model: anthropic:claude-sonnet-5-5
+      temperature: 0.2
+      max_tokens: 2000
+
+  retry:
+    max_attempts: 3
+    initial_delay: 0.5
+    max_delay: 20
+
+  fallback:
+    order: [smart, fast]          # try smart first, then fast
+
+providers:
+  openai:
+    api_key: ${OPENAI_API_KEY}
+  anthropic:
+    api_key: ${ANTHROPIC_API_KEY}
+  ollama:
+    base_url: http://localhost:11434
+  groq:                           # OpenAI-compatible service as its own provider
+    type: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key: ${GROQ_API_KEY}
+
+budget:
+  max_cost_usd: 1.0
+  warn_at: 0.8
+
+telemetry:
+  capture_content: false          # true stores full prompts/outputs (may contain personal data)
+  exporters: [sqlite]

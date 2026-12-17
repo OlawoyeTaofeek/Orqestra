@@ -1,0 +1,11 @@
+llm:
+  temperature: 0.2
+  max_tokens: 1000
+  timeout: 30
+  models:
+    - { id: cheap, model: "deepseek:deepseek-chat", api_key: "${DEEPSEEK_API_KEY}" }
+    - { id: strong, model: "openai:gpt-4o", api_key: "${OPENAI_API_KEY}" }
+    - { id: backup, model: "anthropic:claude-sonnet-4-5", api_key: "${ANTHROPIC_API_KEY}" }
+  routing:  { strategy: cost, max_cost_per_request: 0.05 }
+  retry:    { max_attempts: 3, backoff: exponential, respect_retry_after: true }
+  fallback: { enabled: true, order: cost, cooldown: 60 }

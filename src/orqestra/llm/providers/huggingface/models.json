@@ -1,0 +1,7 @@
+{
+  "provider": "huggingface",
+  "verified_on": "2026-10-28",
+  "source": "https://huggingface.co/docs/inference-providers/index (router.huggingface.co/v1 is Hugging Face's own API)",
+  "notes": "Empty on purpose: each model is served by several backends at different prices. Use `await HuggingFaceProvider().refresh_prices()` to load the live list (GET /v1/models: price, context length, tool support per backend); a response then carries a cost for the backend the model-name suffix selects (:fastest, :cheapest, :<provider>). You can also add entries with ModelCatalog.add() or set input_cost_per_mtok / output_cost_per_mtok in llm.yml.",
+  "models": {}
+}

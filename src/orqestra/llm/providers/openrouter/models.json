@@ -1,0 +1,7 @@
+{
+  "provider": "openrouter",
+  "verified_on": "2026-10-11",
+  "source": "https://openrouter.ai/api/v1/models",
+  "notes": "Empty on purpose: OpenRouter lists hundreds of models whose prices change often, and it can report the cost of each call itself. Add entries with ModelCatalog.add() or set input_cost_per_mtok / output_cost_per_mtok in llm.yml.",
+  "models": {}
+}
