@@ -1,3 +1,4 @@
+# src/orqestra/tools/registry.py
 """``Toolbox``: the named collection of tools an agent or executor works with.
 
 >>> box = Toolbox(get_weather, send_sms)
@@ -221,3 +222,4 @@ class Toolbox:
 
     def __repr__(self) -> str:
         return f"Toolbox({self.names()})"
+

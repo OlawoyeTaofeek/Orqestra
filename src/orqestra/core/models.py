@@ -59,8 +59,7 @@ def format_validation_error(exc: ValidationError) -> str:
         where = ".".join(str(item) for item in error["loc"])
         message = error["msg"]
 
-        if message.startswith("Value error, "):
-            message = message[len("Value error, "):]
+        message = message.removeprefix("Value error, ")
 
         parts.append(f"{where}: {message}" if where else message)
 

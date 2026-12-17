@@ -1,4 +1,7 @@
 {
   "provider": "fireworks",
+  "verified_on": "2026-10-11",
+  "source": "https://fireworks.ai/pricing",
+  "notes": "Empty on purpose: the public pricing page did not give model paths with their serverless prices. Add entries with ModelCatalog.add() or set input_cost_per_mtok / output_cost_per_mtok in llm.yml.",
   "models": {}
 }

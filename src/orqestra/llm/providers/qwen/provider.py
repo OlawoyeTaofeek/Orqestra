@@ -24,6 +24,7 @@ class QwenProvider(OpenAIStyleProvider):
     default_base_url = config.BASE_URL
     api_key_env = config.API_KEY_ENV
     catalog = config.CATALOG
+    supports_embeddings = True
 
     def __init__(self, *, region: str | None = None, base_url: str | None = None, **kwargs: Any) -> None:
         if region is not None and region not in config.REGION_URLS:

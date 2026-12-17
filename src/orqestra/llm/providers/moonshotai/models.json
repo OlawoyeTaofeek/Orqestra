@@ -1,0 +1,35 @@
+{
+  "provider": "moonshot",
+  "verified_on": "2026-10-11",
+  "source": "https://platform.kimi.ai/docs/pricing/chat and /docs/guide/kimi-k3-quickstart",
+  "notes": "Only kimi-k3 has a documented feature list (thinking is always on; reasoning_effort takes low, high or max). The other models carry limits and prices only, so nothing is refused locally for them.",
+  "models": {
+    "kimi-k3": {
+      "name": "Kimi K3",
+      "context_window": 1048576,
+      "capabilities": {
+        "input_modalities": ["text", "image", "video"],
+        "tools": true,
+        "structured_output": true,
+        "reasoning": true
+      },
+      "reasoning_efforts": ["low", "high", "max"],
+      "pricing": {"input": 3.0, "output": 15.0, "cached_input": 0.3, "cache_write": 3.0}
+    },
+    "kimi-k2.7-code": {
+      "name": "Kimi K2.7 Code",
+      "context_window": 262144,
+      "pricing": {"input": 0.95, "output": 4.0, "cached_input": 0.19}
+    },
+    "kimi-k2.7-code-highspeed": {
+      "name": "Kimi K2.7 Code (high speed)",
+      "context_window": 262144,
+      "pricing": {"input": 1.9, "output": 8.0, "cached_input": 0.38}
+    },
+    "kimi-k2.6": {
+      "name": "Kimi K2.6",
+      "context_window": 262144,
+      "pricing": {"input": 0.95, "output": 4.0, "cached_input": 0.16}
+    }
+  }
+}

@@ -880,6 +880,40 @@
         "unit": "audio_minute"
       },
       "notes": "NVIDIA"
+    },
+    "meta-llama/Llama-3.3-70B-Instruct-Turbo": {
+      "name": "Meta Llama 3.3 70B Instruct Turbo",
+      "context_window": 131072,
+      "capabilities": {
+        "input_modalities": [
+          "text"
+        ],
+        "tools": true,
+        "structured_output": true,
+        "regex_output": true
+      },
+      "pricing": {
+        "input": 1.04,
+        "output": 1.04
+      },
+      "notes": "Dashboard (2026-10-13) shows one price, $1.04 per 1M tokens; applied to input and output."
+    },
+    "deepseek-ai/DeepSeek-V4-Flash-0731": {
+      "name": "DeepSeek V4 Flash 0731",
+      "pricing": {
+        "input": 0.14,
+        "output": 0.28,
+        "cached_input": 0.03
+      },
+      "notes": "Price from the Together dashboard, 2026-10-13. The dashboard marks this model with a warning icon. Capabilities and context window not verified."
+    },
+    "arize-ai/qwen-2-1.5b-instruct": {
+      "name": "Arize AI Qwen 2 1.5B Instruct",
+      "pricing": {
+        "input": 0.1,
+        "output": 0.1
+      },
+      "notes": "Dashboard shows one price, $0.10 per 1M tokens; applied to input and output. Model string confirmed only from third-party listings. Capabilities and context window not verified."
     }
   }
 }

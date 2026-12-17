@@ -1,3 +1,4 @@
+# src/orqestra/tools/executor.py
 """``ToolExecutor``: runs the tool calls a model asks for, safely.
 
 The agent loop hands it ``ToolCall`` objects and gets ``ToolResult`` objects back
@@ -396,7 +397,7 @@ class ToolExecutor:
                 ctx.emit(ToolFailed(call_id=call.id, tool_name=call.name, error=ErrorInfo.from_exception(exc), attempt=attempt, will_retry=False, duration_ms=_ms(ctx, attempt_started)))
 
                 raise
-            except Exception as exc:  # noqa: BLE001 - every tool failure is classified by _as_tool_error
+            except Exception as exc:
                 error = _as_tool_error(exc, call.name)
                 elapsed = _ms(ctx, attempt_started)
 

@@ -15,10 +15,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "src" / "orqestra"
-CORE_MODULES = ["errors", "ids", "models", "blocks", "messages", "usage", "types", "events", "protocols", "context", "settings", "hooks", "serialization", "jsonschema"]
+CORE_MODULES = ["errors", "ids", "models", "blocks", "messages", "usage", "types", "events", "media", "protocols", "context", "settings", "hooks", "serialization", "jsonschema"]
 PACKAGE_MODULES = {
-    "tools": ["schema", "decorator", "context", "registry", "guards", "executor"],
-    "llm": ["capabilities", "pricing", "retry", "routing", "model", "client", "streaming", "registry", "providers", "structured"],
+    "tools": ["schema", "decorator", "context", "registry", "guards", "executor", "loop"],
+    "llm": ["capabilities", "pricing", "retry", "routing", "model", "client", "streaming", "registry", "providers", "structured", "listing", "media"],
 }
 START, END = "# sync-exports:start", "# sync-exports:end"
 

@@ -1,3 +1,4 @@
+# tests/unit/tools/test_registry.py
 """Tests for orqestra.tools.registry."""
 
 from __future__ import annotations

@@ -1,4 +1,39 @@
 {
   "provider": "groq",
-  "models": {}
+  "verified_on": "2026-10-11",
+  "source": "https://console.groq.com/docs/models",
+  "notes": "Groq's model table gives limits and prices but no feature list, so these entries carry no capabilities and nothing is refused locally. The two Llama models and MiniMax M2.7 show no public price ('contact sales'), so their cost stays unknown.",
+  "models": {
+    "llama-3.1-8b-instant": {"name": "Llama 3.1 8B Instant", "context_window": 131072, "max_output_tokens": 131072},
+    "llama-3.3-70b-versatile": {"name": "Llama 3.3 70B Versatile", "context_window": 131072, "max_output_tokens": 32768},
+    "openai/gpt-oss-120b": {
+      "name": "GPT-OSS 120B",
+      "context_window": 131072,
+      "max_output_tokens": 65536,
+      "pricing": {"input": 0.15, "output": 0.6}
+    },
+    "openai/gpt-oss-20b": {
+      "name": "GPT-OSS 20B",
+      "context_window": 131072,
+      "max_output_tokens": 65536,
+      "pricing": {"input": 0.075, "output": 0.3}
+    },
+    "openai/gpt-oss-safeguard-20b": {
+      "name": "GPT-OSS Safeguard 20B (preview)",
+      "context_window": 131072,
+      "max_output_tokens": 65536,
+      "pricing": {"input": 0.075, "output": 0.3}
+    },
+    "qwen/qwen3.8-27b": {
+      "name": "Qwen3.8 27B (preview)",
+      "context_window": 131072,
+      "max_output_tokens": 16384,
+      "pricing": {"input": 0.8, "output": 4.0}
+    },
+    "minimaxai/minimax-m2.7": {
+      "name": "MiniMax M2.7 (preview)",
+      "context_window": 196608,
+      "max_output_tokens": 131072
+    }
+  }
 }

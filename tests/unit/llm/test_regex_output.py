@@ -16,6 +16,7 @@ from orqestra.core.errors import (
     InvalidRequestError,
     StructuredOutputError,
     UnsupportedFeatureError,
+    UnsupportedParameterError,
 )
 from orqestra.core.events import EventBus
 from orqestra.core.messages import user
@@ -150,3 +151,44 @@ def test_fake_provider_with_capabilities_is_filtered_too() -> None:
 
     assert r.text == "negative"
     assert not plain.requests
+
+
+def test_route_helpers_are_never_none() -> None:
+    llm = llm_with({"together": together("positive")}, Model("together:m"))
+    r = llm.chat("x")
+
+    assert r.route == ["m"] or r.route == [r.routing.chain[0]] if r.routing else r.route == []
+    assert isinstance(r.route_reason, str)
+    assert r.evolve(routing=None).route == []
+    assert r.evolve(routing=None).route_reason == ""
+
+
+# ---- a shared default temperature must not break a model that rejects it ----
+def test_shared_temperature_is_left_off_models_that_reject_it() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def claude(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        body = {"id": "m", "model": "claude-haiku-5-5", "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "usage": {"input_tokens": 3, "output_tokens": 1}}
+
+        return httpx.Response(200, json=body)
+
+    provider = AnthropicProvider(api_key="k", transport=httpx.MockTransport(claude))
+    settings = Settings.model_validate({"llm": {"temperature": 0.2}})
+    llm = LLM(models=Model("anthropic:claude-haiku-5-5"), settings=settings, providers={"anthropic": provider}, bus=EventBus(), clock=FakeClock(), retry=Retry(max_attempts=1))
+
+    assert llm.chat("hi").text == "ok"
+    assert "temperature" not in seen[0]
+
+
+def test_temperature_set_on_the_model_or_the_call_is_still_refused() -> None:
+    provider = AnthropicProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+
+    def build(model: Model) -> LLM:
+        return LLM(models=model, settings=Settings(), providers={"anthropic": provider}, bus=EventBus(), clock=FakeClock(), retry=Retry(max_attempts=1))
+
+    with pytest.raises(UnsupportedParameterError):
+        build(Model("anthropic:claude-haiku-5-5", temperature=0.2)).chat("hi")
+
+    with pytest.raises(UnsupportedParameterError):
+        build(Model("anthropic:claude-haiku-5-5")).chat("hi", temperature=0.2)

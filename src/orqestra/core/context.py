@@ -52,10 +52,15 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 
-from .errors import AgentTimeoutError, BudgetExceededError, OperationCancelledError, RunStateError
+from .errors import (
+    AgentTimeoutError,
+    BudgetExceededError,
+    OperationCancelledError,
+    RunStateError,
+)
 from .events import BudgetWarning, Event, EventBus
 from .ids import idempotency_key, new_run_id, new_span_id, new_step_id, new_trace_id
 from .messages import ToolCall
@@ -86,7 +91,7 @@ class SystemClock:
     """The real clock (UTC wall time, monotonic durations, ``asyncio.sleep``)."""
 
     def now(self) -> datetime:
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
 
     def monotonic(self) -> float:
         return time.monotonic()
@@ -110,7 +115,7 @@ class FakeClock:
     """
 
     def __init__(self, start: datetime | None = None) -> None:
-        self._start = start or datetime(2026, 1, 1, tzinfo=timezone.utc)
+        self._start = start or datetime(2026, 1, 1, tzinfo=UTC)
         self._elapsed = 0.0
         self.sleeps: list[float] = []
 
@@ -232,6 +237,7 @@ class CancellationToken:
 # ============================================================================
 # BUDGET
 # ============================================================================
+
 
 class Budget:
     """Spending limits for a run, a user or a tenant. Thread-safe.
@@ -639,7 +645,7 @@ class ToolCallContext:
     second effect.
     """
 
-    __slots__ = ("_run", "call", "idempotency_key", "attempt")
+    __slots__ = ("_run", "attempt", "call", "idempotency_key")
 
     def __init__(self, run: RunContext, call: ToolCall, idempotency_key: str, attempt: int) -> None:
         self._run = run

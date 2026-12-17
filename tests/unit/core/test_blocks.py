@@ -6,6 +6,7 @@ import base64
 import dataclasses
 import datetime as dt
 import enum
+import json
 import pickle
 from decimal import Decimal
 from pathlib import Path
@@ -206,7 +207,7 @@ def test_to_json_text_never_raises():
     assert to_json_text({("a", 1): 1}) == '{"(\'a\', 1)": 1}'
     assert "circular" in to_json_text(cyc)
     assert to_json_text(M(when=dt.date(2026, 1, 2), price=Decimal("1.50"))) == '{"when": "2026-01-02", "price": "1.50"}'
-    assert to_json_text(D(1, Path("/x"))) == '{"a": 1, "p": "/x"}'
+    assert to_json_text(D(1, Path("/x"))) == json.dumps({"a": 1, "p": str(Path("/x"))})  # "\\x" on Windows
     assert to_json_text({Color.RED, }) == '["red"]'
     assert to_json_text({"n": float("nan"), "b": b"abc"}) == '{"n": "nan", "b": "<3 bytes>"}'
     assert to_json_text(object()).startswith('"<object')

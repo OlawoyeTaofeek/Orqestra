@@ -249,10 +249,12 @@ class HttpTransport:
         timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
         on_headers: Any = None,
+        on_done: Any = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """POST and yield each server-sent ``data:`` JSON object until ``[DONE]``.
 
-        ``on_headers`` (optional callable) receives the response headers once the stream opens.
+        ``on_headers`` (optional callable) receives the response headers once the stream opens. ``on_done`` (optional
+        callable, no arguments) is called at ``[DONE]``; a connection that closes early ends the stream without it.
 
         Raises:
             ProviderError: The request failed before the first event.
@@ -278,6 +280,9 @@ class HttpTransport:
                     data = line[5:].strip()
 
                     if data == "[DONE]":
+                        if on_done is not None:
+                            on_done()
+
                         return
 
                     try:

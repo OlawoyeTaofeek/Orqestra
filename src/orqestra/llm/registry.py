@@ -1,3 +1,4 @@
+# src/orqestra/llm/registry.py
 """Provider registry: names -> adapter classes.
 
 Built-in providers are registered when ``orqestra.llm`` is imported. Add your own

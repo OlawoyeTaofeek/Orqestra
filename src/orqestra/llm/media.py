@@ -182,7 +182,7 @@ class ImageGenerator(_MediaModel[ImageResponse]):
 
     async def ainvoke(self, value: str | ImageRequest, **overrides: Any) -> ImageResponse:
         provider, model = _provider_for(self.model, "images", ImageProvider, "generate_image")
-        request = value if isinstance(value, ImageRequest) else ImageRequest(model=model, prompt=value, **{**self.options, **overrides})
+        request = value if isinstance(value, ImageRequest) else ImageRequest(prompt=value, model=model, **{**self.options, **overrides})
 
         return await provider.generate_image(request if request.model else request.model_copy(update={"model": model}))  # type: ignore[no-any-return]
 

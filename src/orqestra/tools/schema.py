@@ -1,3 +1,4 @@
+# src/orqestra/tools/schema.py
 """Turn a Python function into a tool definition the model can call.
 
 ``build_tool_schema(fn)`` reads the signature, type hints and docstring and
@@ -168,7 +169,7 @@ def parse_docstring(doc: str | None) -> ParsedDocstring:
         if name:
             sections.append((name, index))
 
-    rest_start = next((i for i, line in enumerate(lines) if line.lstrip().startswith(":") and _REST_PARAM.match(line.strip()) or re.match(r"^\s*:(returns?|raises?|rtype|type)\b", line)), None)
+    rest_start = next((i for i, line in enumerate(lines) if (line.lstrip().startswith(":") and _REST_PARAM.match(line.strip())) or re.match(r"^\s*:(returns?|raises?|rtype|type)\b", line)), None)
     ends = [index for _, index in sections]
 
     if rest_start is not None:

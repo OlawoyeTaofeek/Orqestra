@@ -48,10 +48,6 @@ class HuggingFaceProvider(OpenAIStyleProvider):
     default_base_url = config.BASE_URL
     catalog = config.CATALOG
 
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._listings: dict[str, ModelListing] = {}
-
     # ------------------------------------------------------------ the live list
     def parse_listing(self, item: Mapping[str, Any]) -> ModelListing:
         """A ``GET /v1/models`` entry: ``providers`` holds one record per backend (fields as documented by Hugging Face)."""
@@ -93,13 +89,6 @@ class HuggingFaceProvider(OpenAIStyleProvider):
             offers=tuple(offers),
             raw=dict(item),
         )
-
-    async def refresh_prices(self) -> list[ModelListing]:
-        """Fetch the live list once and keep it, so ``price()`` can answer for any model on it."""
-        listings = await self.alist_models()
-        self._listings = {listing.id: listing for listing in listings}
-
-        return listings
 
     # --------------------------------------------------- "org/model:policy" lookups
     @staticmethod

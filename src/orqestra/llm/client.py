@@ -28,6 +28,8 @@ that model: routing and fallback apply only when no model is named. Retries appl
 
 from __future__ import annotations
 
+import inspect
+
 import asyncio
 import contextlib
 import random
@@ -257,10 +259,21 @@ class LLM:
             "headers": headers or None,
             "options": options or None,
         }
+        if configured.region and self._accepts(factory, "region"):
+            kwargs["region"] = configured.region  # llm.yml `providers: qwen: {region: intl}`
+
         provider: Provider = factory(**{k: v for k, v in kwargs.items() if v is not None})
         self._built[key] = provider
 
         return provider
+
+    @staticmethod
+    def _accepts(factory: Any, parameter: str) -> bool:
+        """Whether a provider factory takes ``parameter`` by name (so optional settings are passed only where they exist)."""
+        try:
+            return parameter in inspect.signature(factory).parameters
+        except (TypeError, ValueError):
+            return False
 
     def _context(self, context: RunContext | None) -> RunContext:
         return context or current_run_context() or RunContext(bus=self.bus, clock=self.clock)
@@ -662,6 +675,54 @@ class LLM:
         )
         holder._response = await self._finish(ctx, target, request, response, model_cls, started, routing=decision)
 
+    # ============================================================ live prices
+    async def arefresh_prices(self) -> dict[str, int | Exception]:
+        """Load the live model list of every provider this client uses and keep it, so costs come from the provider's own prices.
+
+        Providers that publish prices (OpenRouter, Together, Hugging Face) answer; the others have nothing to fetch and are
+        skipped. A failure for one provider (no network, a bad key) is returned in the result and never raised: that provider
+        keeps using the shipped ``models.json``. Your own prices (``input_cost_per_mtok`` in ``llm.yml``) always win.
+
+        Returns:
+            ``{provider name: number of models loaded}``, or the exception for a provider that failed.
+        """
+        done: dict[str, int | Exception] = {}
+        seen: set[int] = set()
+        wanted: list[tuple[str, str | None]] = [(e.ref.provider.strip().lower(), e.id) for e in self.settings.llm.models if e.enabled]
+
+        if self.model:  # LLM("provider:model") has no entry, only the model string
+            try:
+                wanted.append((self.settings.resolve_model(self.model).provider.strip().lower(), None))
+            except Exception:  # noqa: BLE001 - an unresolvable default is reported by the call that uses it
+                pass
+
+        wanted.extend((name, None) for name in self._explicit)
+
+        for name, entry_id in wanted:
+            try:
+                provider = self._provider(name, entry_id)
+            except Exception as error:  # noqa: BLE001 - a provider that cannot be built is reported, not raised
+                done.setdefault(name, error)
+                continue
+
+            refresh = getattr(provider, "refresh_prices", None)
+
+            if not callable(refresh) or id(provider) in seen:
+                continue
+
+            seen.add(id(provider))
+
+            try:
+                done[name] = len(await refresh())
+            except Exception as error:  # noqa: BLE001
+                done[name] = error
+
+        return done
+
+    def refresh_prices(self) -> dict[str, int | Exception]:
+        """Synchronous twin of ``arefresh_prices``. Inside a running event loop, use ``await llm.arefresh_prices()``."""
+        return run_sync(self.arefresh_prices())
+
     # ================================================================ cleanup
     async def aclose(self) -> None:
         """Close the providers this client created."""
@@ -726,5 +787,6 @@ async def _guarded(ctx: RunContext, awaitable: Any) -> Any:
     ctx.check()  # raises OperationCancelledError or AgentTimeoutError
 
     raise OperationCancelledError("The model call was stopped.") if ctx.cancel.cancelled else AgentTimeoutError(timeout=ctx.timeout)
+
 
 _ = StructuredOutputError  # re-exported for convenience in documentation

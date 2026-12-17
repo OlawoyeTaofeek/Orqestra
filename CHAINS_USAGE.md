@@ -223,12 +223,35 @@ See `examples/agentic_rag_flow.py` for a full flow, and `examples/agentic_rag.py
 | Versioned prompts `oq.prompt(name, label=)` | Designed (Stage 5.3) |
 | `kb.retriever()`, `.as_tool()`, `oq.rag.pipeline` | Designed (Stage 6.4) |
 | `oq.template`, `oq.parse`, `oq.text`, `oq.fn`, `oq.parallel`, `oq.passthrough` | Names open `(?)` |
-| `llm.bind(...)`, `on_error="retry"` on `oq.parse` | Names open `(?)` |
+| `llm.bind(...)`, `llm.with_options(...)`, `on_error="retry"` on `oq.parse` | Names open `(?)`; both `bind` and `with_options` decided |
 | `oq.Hit`, `Hit.citation_id` | Designed (Stage 6.4) |
 
-Open questions to settle before building:
+Decisions (2026-10-27):
 
-1. Does `oq.parse` accept a `ChatResponse` only, or any text? (Proposal: both.)
-2. Is `llm.bind(response_format=...)` the right way to fix options on a step, or do we use `llm.with_options(...)`?
-3. Should the chain's input be a dict only, or may it be a string when the template has one variable? (Proposal: a string is allowed for a single variable.)
-4. Do `oq.template` and `oq.prompt(name, ...)` stay two entry points, or become one function that tells them apart by the argument? (Proposal: two, to avoid a function that behaves differently by its argument.)
+1. **`oq.parse` accepts both** a `ChatResponse` and any plain text. With a response it uses the model's parsed result when there is one; with text it parses the text.
+2. **Both `bind` and `with_options`**, for different jobs (see below).
+3. **A chain's input may be a dict or, for a single-variable template, a string.** The dict form is the normal one and the one the docs use; a string is a shortcut.
+4. **Two entry points:** `oq.template(...)` for inline text and `oq.prompt(name, label=...)` for versioned prompts.
+
+### `bind` and `with_options`
+
+| | `llm.bind(...)` | `llm.with_options(...)` |
+|---|---|---|
+| What it changes | The **call**: the request fields sent with every use of this step | The **client**: how the LLM itself behaves |
+| Examples | `response_format=Summary`, `temperature=0`, `max_tokens=300`, `tools=[...]`, `reasoning=...` | `retry=oq.Retry(...)`, `fallback=...`, `routing=...`, `timeout=`, a different model list |
+| Same names as | The options of `llm.achat(...)` | The arguments of `oq.LLM(...)` |
+| Returns | An `Invokable` step that still behaves like the LLM | A new `LLM` (the old one is untouched) |
+| Use it when | One step needs a different output type or setting than another step using the same LLM | A whole group of steps needs different resilience, routing or limits |
+
+```python
+llm = oq.LLM("openai:gpt-4o")                                   # one client
+
+summarise = oq.template(user="Summarise: {text}") >> llm.bind(response_format=Summary, temperature=0)
+extract   = oq.template(user="List dates in: {text}") >> llm.bind(response_format=Dates)
+
+careful = llm.with_options(retry=oq.Retry(max_attempts=5), fallback=oq.Fallback(["anthropic:claude-sonnet-5-5"]))
+risky   = oq.template(user="...") >> careful.bind(response_format=Verdict)
+```
+
+Rule of thumb: **`bind` is about what you ask, `with_options` is about how the client behaves.** Both return new objects and never change the original, so one LLM can be shared safely. (`Retry` and `Fallback` argument names above are illustrative; check the built classes when this is implemented.)
+

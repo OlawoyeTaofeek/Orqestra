@@ -1,3 +1,4 @@
+# src/orqestra/llm/streaming.py
 """Streaming wrappers, and the bridge that lets synchronous code use the async client.
 
 ``ChatStream`` is what ``llm.astream(...)`` returns: an async iterator of stream events that

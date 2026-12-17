@@ -1,3 +1,4 @@
+# src/orqestra/tools/decorator.py
 """``@oq.tool``: turn a function into something a model can call.
 
     >>> @oq.tool
@@ -449,3 +450,5 @@ def ensure_tool(obj: Any) -> Tool:
     raise ToolDefinitionError(
         f"Cannot use {type(obj).__name__} as a tool. Pass an @oq.tool function, a plain function or a Tool object."
     )
+
+

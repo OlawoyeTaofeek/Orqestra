@@ -93,6 +93,7 @@ Hierarchy::
     │   └── ToolFatalError                 (stops the whole run; never fed back to the model)
     ├── AgentError
     │   ├── MaxIterationsExceededError
+    │   ├── LoopDetectedError              (the model keeps repeating the same tool call)
     │   ├── AgentNotFoundError
     │   └── AgentTimeoutError
     ├── FlowError
@@ -177,10 +178,9 @@ only needs ``is_fallback_eligible(error)``.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, ClassVar, Literal, TypedDict, Unpack
 
@@ -215,7 +215,7 @@ __all__ = [
     "StructuredOutputError", "GuardrailViolationError", "HookError",
     "ToolError", "ToolNotFoundError", "ToolArgumentsError", "ToolExecutionError",
     "ToolTimeoutError", "ToolPermissionDeniedError", "ToolOutcomeUnknownError", "ToolFatalError",
-    "AgentError", "MaxIterationsExceededError", "AgentNotFoundError", "AgentTimeoutError",
+    "AgentError", "MaxIterationsExceededError", "LoopDetectedError", "AgentNotFoundError", "AgentTimeoutError",
     "BudgetExceededError", "RetryExhaustedError", "FallbackExhaustedError", "RoutingError",
     "CircuitBreakerOpenError", "OperationCancelledError",
     "FlowError", "FlowValidationError", "FlowStepError", "CompensationError",
@@ -1531,6 +1531,23 @@ class MaxIterationsExceededError(AgentError):
         return {**super().to_dict(), "max_iterations": self.max_iterations}
 
 
+class LoopDetectedError(AgentError):
+    """The model kept asking for the same tool call and kept getting the same result.
+
+    `tool_names` are the repeated calls and `repeats` is how many rounds in a row gave
+    that result. Usually the tool's result does not tell the model what to do next."""
+    code = "loop_detected"
+
+    def __init__(self, message: str | None = None, *, tool_names: Sequence[str] = (), repeats: int | None = None) -> None:
+        self.tool_names = list(tool_names)
+        self.repeats = repeats
+        names = ", ".join(self.tool_names) or "the same tool"
+        super().__init__(message or f"The model asked again for {names} after {repeats} rounds in a row with the same calls and results.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "tool_names": self.tool_names, "repeats": self.repeats}
+
+
 class AgentNotFoundError(AgentError):
     """No agent is defined under that name."""
     code = "agent_not_found"
@@ -2466,9 +2483,7 @@ def error_from_response(
     """
     by_code = PROVIDER_ERROR_CODES.get(code.strip().lower()) if code else None
     by_status = _class_for_status(status_code, message) if status_code is not None else None
-    if by_code is None:
-        error_class = by_status
-    elif by_status is not None and by_code in _GENERIC_CLASSES and by_status is not by_code:
+    if by_code is None or (by_status is not None and by_code in _GENERIC_CLASSES and by_status is not by_code):
         error_class = by_status
     else:
         error_class = by_code
@@ -2673,7 +2688,7 @@ def is_fallback_eligible(error: BaseException) -> bool:
     return isinstance(error, (TimeoutError, ConnectionError))
 
 
-def parse_retry_after(value: str | float | int | None) -> float | None:
+def parse_retry_after(value: str | float | None) -> float | None:
     """Parse a ``Retry-After`` header (seconds or an HTTP date) into seconds.
 
     Returns ``None`` when the value is missing or unusable. Never negative.
@@ -2692,8 +2707,8 @@ def parse_retry_after(value: str | float | int | None) -> float | None:
     except (TypeError, ValueError):
         return None
     if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - datetime.now(UTC)).total_seconds())
 
 
 def retry_after_from_headers(headers: Mapping[str, str] | None) -> float | None:

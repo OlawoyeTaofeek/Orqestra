@@ -463,18 +463,23 @@ class OpenAIStyleProvider(BaseProvider):
         model = self.require_model(request)
         payload = self.build_payload(request, stream=True)
         started = False
+        finished = False  # the server said it was done: a finish_reason, or [DONE] (some servers send only one of them)
         seen_calls: set[int] = set()
         finish: FinishReason = "stop"
         usage: Usage | None = None
         text_so_far: list[str] = []
         headers_box: dict[str, str] = {}
 
+        def mark_done() -> None:
+            nonlocal finished
+            finished = True
+
         def remember(headers: Mapping[str, str]) -> None:
             headers_box.update({k.lower(): v for k, v in headers.items()})
 
         try:
             async for chunk in self.http.stream_sse(
-                self.path, payload, model=model, timeout=request.timeout, on_headers=remember
+                self.path, payload, model=model, timeout=request.timeout, on_headers=remember, on_done=mark_done
             ):
                 error = chunk.get("error")
 
@@ -535,6 +540,7 @@ class OpenAIStyleProvider(BaseProvider):
 
                     if choice.get("finish_reason"):
                         finish = _FINISH.get(str(choice["finish_reason"]), "other")
+                        finished = True
         except OrqestraError as exc:
             if started and not isinstance(exc, StreamInterruptedError):
                 raise StreamInterruptedError(
@@ -558,6 +564,14 @@ class OpenAIStyleProvider(BaseProvider):
 
         if not started:
             raise InvalidResponseError(f"{self.name} sent an empty stream.", provider=self.name, model=model)
+
+        if not finished:
+            raise StreamInterruptedError(
+                f"{self.name} stream ended before the answer was complete.",
+                partial_text="".join(text_so_far),
+                provider=self.name,
+                model=model,
+            )
 
         yield StreamEnd(finish_reason=finish, usage=usage)
 

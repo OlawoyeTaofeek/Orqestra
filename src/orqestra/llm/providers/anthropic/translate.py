@@ -113,7 +113,7 @@ def build_request(
         InvalidRequestError: A message that cannot be expressed.
     """
     traits = config.traits_for(model)
-    wire = Wire(body={"model": model}) # type: ignore
+    wire = Wire(body={"model": model})  # pyright: ignore
     body = wire.body
     system, messages = _convert_messages(request.messages, wire, name)
 
@@ -773,7 +773,7 @@ def parse_message(
     if finish == "refusal":
         said = "".join(p.text for p in content if isinstance(p, TextPart))
         refusal = Refusal(
-            reason=said or "The model declined to answer.", # type: ignore
+            reason=said or "The model declined to answer.",  # pyright: ignore
             provider_data=dict(data.get("stop_details") or {}),
         )
 

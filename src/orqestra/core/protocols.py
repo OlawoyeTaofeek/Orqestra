@@ -54,6 +54,7 @@ from datetime import datetime
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import Field
+from typing_extensions import get_protocol_members
 
 from .errors import ConfigurationError
 from .events import ApprovalRequested, Event, StreamEvent
@@ -535,15 +536,8 @@ class ResponseCache(Protocol):
 
 
 def _protocol_members(protocol: type) -> list[str]:
-    names: set[str] = set()
-
-    for base in protocol.__mro__:
-        if base is Protocol or base is object or base.__name__ == "Generic":
-            continue
-
-        names.update(getattr(base, "__protocol_attrs__", ()))
-
-    return sorted(names)
+    # typing_extensions, because ``__protocol_attrs__`` only exists from Python 3.12 (we support 3.11).
+    return sorted(get_protocol_members(protocol))
 
 
 def missing_members(obj: object, protocol: type) -> list[str]:

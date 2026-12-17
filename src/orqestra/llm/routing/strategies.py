@@ -33,7 +33,7 @@ from orqestra.llm.routing.estimate import Estimate
 
 __all__ = ["Candidate", "Plan", "order_candidates", "plan_chain"]
 
-CAP_UNCHECKABLE = "cannot check the cost cap (model has no price)"
+CAP_UNCHECKABLE = "cannot check the cost cap: no price for this model (give its Model input_cost_per_mtok and output_cost_per_mtok, or drop max_cost_per_request)"
 
 
 class Candidate(OrqestraModel):

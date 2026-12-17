@@ -226,7 +226,7 @@ def test_request_roundtrips_json_and_pickle():
 def test_attempt_from_rate_limit_error():
     err = RateLimitError("slow down", provider="openai", model="gpt-5", retry_after=2.5, request_id="r1", status_code=429)
     a = oq.Attempt.from_error(err, number=1, provider="openai", model="gpt-5", duration_ms=120.5)
-    assert a.status == "error" and not a.ok and a.error_code == "rate_limit_exceeded" or a.error_code
+    assert (a.status == "error" and not a.ok and a.error_code == "rate_limit_exceeded") or a.error_code
     assert (a.status_code, a.retry_after, a.request_id, a.retryable, a.fallback_eligible) == (429, 2.5, "r1", True, True)
     assert a.error_type == "RateLimitError"
 

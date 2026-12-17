@@ -1,3 +1,4 @@
+# src/orqestra/tools/guards.py
 """Tool guards: rules that decide whether a tool call may run.
 
 A guard looks at *which tool* is being called, with *what arguments*, in *which
@@ -139,7 +140,7 @@ async def evaluate_guards(guards: Iterable[ToolGuard], request: GuardRequest) ->
         try:
             outcome = guard.check(request)
             decision = await outcome if inspect.isawaitable(outcome) else outcome
-        except Exception as exc:  # noqa: BLE001 - a crashing guard must fail closed
+        except Exception as exc:
             return GuardDecision.deny(f"Guard '{name}' failed ({type(exc).__name__}: {exc}), so the call was refused.", name)
 
         if not isinstance(decision, GuardDecision):

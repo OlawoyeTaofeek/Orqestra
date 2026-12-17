@@ -1,4 +1,7 @@
 {
   "provider": "mistral",
+  "verified_on": "2026-10-11",
+  "source": "https://docs.mistral.ai/getting-started/models/models_overview/",
+  "notes": "Empty on purpose. Mistral's docs list models by name and version without their API ids or prices in one place, and a wrong id or price is worse than none. Add entries with ModelCatalog.add() or set input_cost_per_mtok / output_cost_per_mtok in llm.yml.",
   "models": {}
 }

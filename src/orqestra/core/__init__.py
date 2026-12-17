@@ -14,6 +14,7 @@ from orqestra.core.events import *
 from orqestra.core.hooks import *
 from orqestra.core.ids import *
 from orqestra.core.jsonschema import *
+from orqestra.core.media import *
 from orqestra.core.messages import *
 from orqestra.core.models import *
 from orqestra.core.protocols import *
@@ -140,6 +141,9 @@ __all__ = [
     "ImageBlock",
     "ImageDetail",
     "ImagePart",
+    "ImageProvider",
+    "ImageRequest",
+    "ImageResponse",
     "IndexingError",
     "IngestionError",
     "InternalServerError",
@@ -159,6 +163,7 @@ __all__ = [
     "LLMRetryScheduled",
     "LLMRouted",
     "LLMSettings",
+    "LoopDetectedError",
     "MCPAuthenticationError",
     "MCPConnectionError",
     "MCPError",
@@ -251,6 +256,9 @@ __all__ = [
     "ServerError",
     "ServiceUnavailableError",
     "Settings",
+    "SpeechProvider",
+    "SpeechRequest",
+    "SpeechResponse",
     "StepCompleted",
     "StepFailed",
     "StepStarted",
@@ -311,6 +319,9 @@ __all__ = [
     "ToolSpec",
     "ToolStarted",
     "ToolTimeoutError",
+    "TranscriptionProvider",
+    "TranscriptionRequest",
+    "TranscriptionResponse",
     "UnknownEvent",
     "UnknownProviderError",
     "UnprocessableEntityError",
@@ -329,6 +340,9 @@ __all__ = [
     "VectorStoreError",
     "VideoBlock",
     "VideoPart",
+    "VideoProvider",
+    "VideoRequest",
+    "VideoResponse",
     "ai",
     "assistant",
     "canonical_json",
@@ -404,6 +418,7 @@ __all__ = [
     "reset_settings",
     "retry_after_from_headers",
     "simplify_schema",
+    "sniff_media_type",
     "split_system_messages",
     "stable_hash",
     "system",

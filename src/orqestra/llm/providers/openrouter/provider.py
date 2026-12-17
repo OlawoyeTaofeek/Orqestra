@@ -18,8 +18,6 @@ from orqestra.llm.providers.openrouter import config
 
 __all__ = ["OpenRouterProvider"]
 
-_MAX_PAGES = 20
-
 
 def per_million(value: Any) -> float | None:
     """``"0.00003"`` (dollars per token) -> ``30.0`` (dollars per million). Unreadable or negative -> ``None``."""
@@ -44,6 +42,7 @@ class OpenRouterProvider(OpenAIStyleProvider):
 
     default_name = config.NAME
     default_base_url = config.BASE_URL
+    api_key_env = config.API_KEY_ENV
     catalog = config.CATALOG
     supports_top_k = config.SUPPORTS_TOP_K
 
@@ -75,9 +74,9 @@ class OpenRouterProvider(OpenAIStyleProvider):
     async def alist_models(self) -> list[ModelListing]:
         """Every model, following the list's ``links.next`` pages (at most 20)."""
         listings: list[ModelListing] = []
-        path, seen = "/models", set()
+        path, seen = config.MODELS_PATH, set()
 
-        for _ in range(_MAX_PAGES):
+        for _ in range(config.MAX_PAGES):
             body = await self.http.get_json_any(path)
             listings.extend(self._parse_page(body))
             links = body.get("links") if isinstance(body, Mapping) else None
@@ -87,6 +86,6 @@ class OpenRouterProvider(OpenAIStyleProvider):
                 break
 
             seen.add(following)
-            path = following.removeprefix("/api/v1")  # the link is relative to the host; our base URL already ends in /api/v1
+            path = following.removeprefix(config.API_PREFIX)  # the link is relative to the host; our base URL already ends in it
 
         return listings
