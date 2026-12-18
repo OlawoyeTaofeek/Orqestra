@@ -34,6 +34,8 @@ from typing import Any, Literal
 from orqestra.core.blocks import ToolCall, ToolResult
 from orqestra.core.context import Budget, RunContext, current_run_context
 from orqestra.core.errors import (
+    BudgetExceededError,
+    CompensationError,
     ConfigurationError,
     LoopDetectedError,
     MaxIterationsExceededError,
@@ -54,7 +56,7 @@ from orqestra.core.events import (
 )
 from orqestra.core.hooks import HookManager, _input_text
 from orqestra.core.messages import Message, PromptInput, coerce_messages
-from orqestra.core.protocols import ApprovalHandler, ToolRegistry
+from orqestra.core.protocols import ApprovalHandler, IdempotencyStore, ToolRegistry
 from orqestra.core.types import ChatRequest, ChatResponse, ToolChoice
 from orqestra.core.usage import Usage
 from orqestra.llm.client import LLM
@@ -349,13 +351,19 @@ class ToolLoop:
         system: System prompt sent with every model call. It is not stored in ``result.messages``, so continuing a
             conversation never repeats it.
         max_steps: Most model calls in one run.
-        max_cost_usd: Most the model calls of one run may cost. Checked between calls, so the call that crosses the
-            line is paid for. Needs a model with a known price: a limit that cannot be checked is an error.
+        max_cost_usd: Most the model calls of one run may cost. Each call reserves its worst case first, so the run
+            never spends more (a call without ``max_tokens`` is capped to what is left). Needs a model with a known
+            price: a limit that cannot be checked is an error.
         max_repeats: Stop when the model asks again for a call that already gave the same result this many times in a
             row (``None``: never).
         on_limit: ``"raise"`` (default) or ``"return"`` the partial result when a limit above (or the context's
-            budget) is reached between calls. A budget that runs out *while* tools are running always raises.
+            budget) is reached between calls, or the budget cannot cover the next call. A budget that runs out
+            *while* tools are running always raises.
         guards, approvals: Permission rules and the human decision for tool calls, as in ``ToolExecutor``.
+        idempotency: Where side-effecting tool calls are claimed and remembered, as in ``ToolExecutor``.
+        undo_on_failure: When a run fails, reverse the side effects it completed (newest first) with each tool's
+            ``undo`` function before the error is raised. If an undo fails, ``CompensationError`` is raised instead,
+            naming what still needs a person.
 
     Raises (from a run):
         MaxIterationsExceededError, LoopDetectedError, BudgetExceededError: A limit was reached (``on_limit="raise"``).
@@ -375,6 +383,8 @@ class ToolLoop:
         on_limit: Literal["raise", "return"] = "raise",
         guards: Iterable[ToolGuard] = (),
         approvals: ApprovalHandler | None = None,
+        idempotency: IdempotencyStore | None = None,
+        undo_on_failure: bool = False,
     ) -> None:
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1.")
@@ -391,12 +401,14 @@ class ToolLoop:
         guards = list(guards)
 
         if isinstance(tools, ToolExecutor):
-            if guards or approvals is not None:
-                raise ValueError("Pass guards and approvals to your ToolExecutor, not to ToolLoop as well.")
+            if guards or approvals is not None or idempotency is not None:
+                raise ValueError("Pass guards, approvals and idempotency to your ToolExecutor, not to ToolLoop as well.")
 
             self.executor = tools
         else:
-            self.executor = ToolExecutor(tools, hooks=llm.hooks, guards=guards, approvals=approvals)
+            self.executor = ToolExecutor(tools, hooks=llm.hooks, guards=guards, approvals=approvals, idempotency=idempotency)
+
+        self.undo_on_failure = undo_on_failure
 
         self.llm = llm
         self.system = system
@@ -441,7 +453,7 @@ class ToolLoop:
             raise TypeError("ToolLoop takes a prompt or messages, not a ChatRequest. Pass request.messages and the options by name.")
 
         given = context if context is not None else current_run_context()
-        ctx = given if given is not None else RunContext(bus=self.llm.bus, clock=self.llm.clock)
+        ctx = given if given is not None else self.llm.new_context()
 
         if self.max_cost_usd is not None:
             ctx = ctx.child()
@@ -492,6 +504,9 @@ class ToolLoop:
         except Exception as exc:
             state.result = None
 
+            if self.undo_on_failure and ctx.side_effects:
+                await self._undo(ctx, exc)
+
             if hooks is not None:
                 with contextlib.suppress(Exception):  # the run's own error is the one to report
                     await hooks.run_end(None, exc, ctx)
@@ -535,19 +550,31 @@ class ToolLoop:
             ctx.emit(StepStarted(step_type="llm", name="tool_loop", index=number))
             began = ctx.clock.monotonic()
 
+            started_answer = False
+
             try:
-                if streaming:
-                    events = self.llm.astream(list(state.messages), tools=specs, context=ctx, **options)
+                try:
+                    if streaming:
+                        events = self.llm.astream(list(state.messages), tools=specs, context=ctx, **options)
 
-                    try:
-                        async for event in events:
-                            yield event
-                    finally:
-                        await events.aclose()
+                        try:
+                            async for event in events:
+                                started_answer = True
+                                yield event
+                        finally:
+                            await events.aclose()
 
-                    response = events.response
-                else:
-                    response = await self.llm.achat(list(state.messages), tools=specs, context=ctx, **options)
+                        response = events.response
+                    else:
+                        response = await self.llm.achat(list(state.messages), tools=specs, context=ctx, **options)
+                except BudgetExceededError:
+                    # the budget refused the call before it was sent: with on_limit="return", end with what we have
+                    if self.on_limit == "return" and state.steps and not started_answer:
+                        ctx.emit(StepCompleted(step_type="llm", name="tool_loop", duration_ms=_since(ctx, began)))
+                        self._stop(ctx, state, "budget", ())
+                        return
+
+                    raise
 
                 self._require_price(ctx, response)
                 state.messages.append(response.message)
@@ -576,6 +603,19 @@ class ToolLoop:
                 return
 
     # ================================================================ limits
+    async def _undo(self, ctx: RunContext, error: Exception) -> None:
+        """Reverse the failed run's side effects. A failed undo replaces ``error`` with a ``CompensationError``."""
+        try:
+            report = await self.executor.undo(ctx)
+        except CompensationError as failure:
+            raise failure from error
+
+        if report.undone:
+            error.add_note(f"Undone because the run failed: {', '.join(e.tool_name for e in report.undone)}.")
+
+        if report.skipped:
+            error.add_note(f"Not undone (no undo function): {', '.join(e.tool_name for e in report.skipped)}.")
+
     @staticmethod
     def _over_budget(ctx: RunContext) -> bool:
         return ctx.budget is not None and ctx.budget.exceeded() is not None

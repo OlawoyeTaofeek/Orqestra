@@ -4,7 +4,7 @@ This file tracks the big picture: which features of LangChain/LangGraph, LlamaIn
 
 - `ROADMAP.md` holds the detailed design and order of each stage. This file does not repeat it; the **Stage** column points there.
 - `ARCHITECTURE.md` holds the rules every line of code follows.
-- Written 2026-12-17. Status comes from the code on that date, not from plans.
+- Written 2026-12-17, updated 2026-12-18 (step 2). Status comes from the code on that date, not from plans.
 
 **Status:** `[x]` built and tested · `[~]` partly built · `[ ]` not started
 **NEW** means the feature was missing from `ROADMAP.md`; the stage shown is where it belongs.
@@ -27,13 +27,14 @@ These come first. A parity feature never delays one of these.
 
 - [x] A tool with side effects is not retried automatically
 - [x] A payment that times out stops the run as "outcome unknown" (`ToolOutcomeUnknownError`)
-- [ ] **NEW** A connection dropped mid-payment is also "outcome unknown". Today the model is told it "failed", so it may pay again
-- [ ] **NEW** An idempotency key for every side-effecting call, the same key after a crash or resume, passed to the payment provider
-- [ ] `IdempotencyStore`: a repeated request returns the first result (hardening gate)
-- [ ] **NEW** Reconciliation: a tool can declare how to check what really happened, for example `@oq.tool(side_effects=True, check=find_payment)`. An unknown outcome is checked before anyone decides to retry (name not final)
-- [ ] **NEW** Undo steps: a tool can declare its reverse action, such as a refund for a charge, used when a later step fails
+- [x] **NEW** A connection dropped mid-payment is also "outcome unknown". The model hears "failed" only when it is certain nothing happened (no connection, a 4xx refusal, invalid arguments, or a `ToolError` the tool raised itself)
+- [x] **NEW** An idempotency key for every side-effecting call, the same key after a crash or resume, passed to the payment provider; `idempotency_key=` on the tool gives a business key (one refund per order, across runs)
+- [x] `IdempotencyStore`: a repeated request returns the first result (hardening gate). In memory, and SQLite for restarts and several workers on one machine
+- [x] **NEW** Reconciliation: `@oq.tool(side_effects=True, check=find_payment)` returns `Outcome.done / not_done / unknown`. An unknown outcome is checked before anything is retried; a claim left by a crash is checked, never repeated
+- [x] **NEW** Undo steps: `undo=` on the tool; `ToolLoop(undo_on_failure=True)` reverses a failed run's actions, newest first; a failed undo raises `CompensationError`
+- [ ] Redis or Postgres `IdempotencyStore`, for workers on several machines (Stage 10)
 
-**Proof:** kill the process at every point of a payment, 1,000 times. The customer is charged exactly once or the run says "unknown". Never twice.
+**Proof:** kill the process at every point of a payment, 1,000 times. The customer is charged exactly once or the run says "unknown". Never twice. **Passes (2026-12-18):** `tests/unit/tools/test_never_twice.py` interrupts 4 × 1,000 payments in memory (with and without a check, with and without a gateway that deduplicates), 200 on SQLite, and kills 3 real processes with `os._exit`. None was charged twice; with a check, all ended charged exactly once.
 
 ### D2. Survive crashes and wait for people (Stage 4)
 
@@ -49,13 +50,15 @@ These come first. A parity feature never delays one of these.
 
 - [x] Cost on every response; an unknown price is shown as unknown, never $0
 - [x] A budget stops the next call before it is made
-- [ ] **NEW** Reserve the estimated cost before each call and settle it after. Today parallel calls can go over: with 50 in flight, a $5 limit reached $50 in a test
-- [ ] One budget shared by many workers (`BudgetStore`, hardening gate)
-- [ ] **NEW** The `budget:` section of `llm.yml` is read but applied to nothing; apply it, or refuse it until it is (found 2026-12-17)
+- [x] **NEW** Reserve the worst-case cost before each call and settle it after; a call without `max_tokens` is capped to what the budget covers; tool calls are counted atomically
+- [x] One budget shared by many workers (`BudgetStore`, hardening gate): in memory, and SQLite for several processes; holds left by a crashed worker expire
+- [x] **NEW** The `budget:` section of `llm.yml` applies to every run a client starts by itself
+- [x] **NEW** A cost limit refuses a model with no known price (`unpriced="allow"` to count its tokens only)
+- [ ] Redis `BudgetStore` for workers on several machines (Stage 10)
 - [ ] Tool costs count too (Stage 2.5)
 - [ ] Limits and reports in NGN, KES, GHS and ZAR, with a dated exchange rate
 
-**Proof:** 500 parallel calls against a $5 budget never spend more than $5 plus the known estimate error.
+**Proof:** 500 parallel calls against a $5 budget never spend more than $5 plus the known estimate error. **Passes (2026-12-18):** `tests/unit/core/test_budget_reservations.py` sends 500 calls at once with random answer lengths (three seeds); the total stays at or under $5, and four processes sharing one SQLite budget spend exactly its limit.
 
 ### D4. Show everything, lock nobody in (Stages 5 and 9)
 
@@ -180,7 +183,7 @@ This follows the stage order in `ROADMAP.md` with three changes, each marked bel
 | Step | What | Gate |
 |---|---|---|
 | **1. Usable** (change: not in the roadmap; built 2026-12-17, live check of the examples done) | Licence, README with code, quickstart, 5 examples, tests on GitHub, a small public API | A new developer gets an answer from a model within 10 minutes, using only the docs |
-| **2. Safe** (hardening gate, plus D1 and D3) | Dropped-payment fix, idempotency, reconciliation, strict budgets, checkpoint and session interfaces | The proofs of D1 and D3 pass |
+| **2. Safe** (hardening gate, plus D1 and D3; built 2026-12-18, both proofs pass) | Dropped-payment fix, idempotency, reconciliation, strict budgets, checkpoint and session interfaces | The proofs of D1 and D3 pass |
 | **3. Agent** (Stage 3) | `oq.Agent`, sessions, sub-agents, and MCP (change: moved up from Stage 8) | One agent runs unchanged on 3 providers with an MCP server |
 | **4. Durable** (Stage 4) | Save, pause, resume, then flows | The proof of D2 passes |
 | **5. Visible** (Stages 5 and 7) | Local traces, OpenTelemetry, ready-made guards, basic evals | One command compares two models on quality, cost and speed |

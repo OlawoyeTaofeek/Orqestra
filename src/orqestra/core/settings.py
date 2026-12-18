@@ -685,7 +685,11 @@ class LLMSettings(_Section):
 
 
 class BudgetSettings(_Section):
-    """Default spending limits for a run (all unlimited unless set)."""
+    """Spending limits for every run of a client that does not bring its own budget (all unlimited unless set).
+
+    ``unpriced``: what a cost limit does with a model whose price is unknown: ``block`` the call
+    (default) or ``allow`` it, counting its tokens only.
+    """
 
     max_cost_usd: float | None = Field(default=None, ge=0)
     max_input_tokens: int | None = Field(default=None, ge=0)
@@ -694,6 +698,7 @@ class BudgetSettings(_Section):
     max_llm_calls: int | None = Field(default=None, ge=0)
     max_tool_calls: int | None = Field(default=None, ge=0)
     warn_at: float = Field(default=0.8, gt=0, le=1)
+    unpriced: Literal["block", "allow"] = "block"
 
     @property
     def has_limits(self) -> bool:
@@ -721,6 +726,7 @@ class BudgetSettings(_Section):
             warn_at=self.warn_at,
             name=name,
             parent=parent,
+            unpriced=self.unpriced,
         )
 
 

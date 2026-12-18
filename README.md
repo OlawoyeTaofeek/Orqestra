@@ -19,14 +19,16 @@ Change `"openai:gpt-4o-mini"` to `"gemini:gemini-3.5-flash-lite"` or `"together:
 nothing else changes.
 
 > **Status: early.** Models, streaming, typed output, routing, retry, fallback, budgets, tools, the tool loop,
-> approvals and guardrails are built and tested. Agents, saved runs, RAG and tracing are next (see `SCOPE.md`).
+> approvals, guardrails, payment safety and shared budgets are built and tested. Agents, saved runs, RAG and tracing are next (see `SCOPE.md`).
 > Expect changes before version 1.0.
 
 ## Why Orqestra
 
-- **Safe with money.** A tool that moves money is never retried by itself. If a payment's reply is lost, the run stops
-  and says the result is unknown, instead of letting the model try again and pay twice.
-- **Spending limits that stop the next call** before it is made, per customer or per run.
+- **Safe with money.** A payment, refund or message happens once. A repeat gets the first result back. A lost reply
+  is looked up with your `check` function instead of being retried, and the model is never told "failed" unless it is
+  certain nothing happened. Proven by interrupting payments 4,000 times at every point: never charged twice.
+- **Spending limits that hold**, per run, per customer or across workers. Each call reserves its worst case before it
+  is sent, so 500 calls at once against $5 never spend more than $5.
 - **It keeps working when a model fails.** It retries what can pass (a busy server), and moves to the next model
   for what cannot (a wrong key), even while streaming, until the first word.
 - **Costs are always visible.** Every answer carries its tokens and price. An unknown price is shown as unknown, never
@@ -115,10 +117,11 @@ print(answer.provider, answer.route_reason)
 | Where | What |
 |---|---|
 | [Quickstart](docs/quickstart.md) | your first answer in a few minutes |
-| [`examples/`](examples) | five short programs you can run |
+| [`examples/`](examples) | six short programs you can run |
 | [`notebooks/orqestra_learn.ipynb`](notebooks/orqestra_learn.ipynb) | 24 lessons, from a first call to a full shop assistant, on real models |
 | [Providers](docs/providers.md) | every provider, its key and its status |
 | [Settings file](docs/guides/yaml_config.md) | models, routing and limits in `llm.yml` |
+| [Money safety](docs/guides/money_safety.md) | payments that never happen twice, and spending limits that hold |
 | [Public API](docs/api.md) | every public name, and where it lives |
 
 ## Providers
@@ -146,7 +149,7 @@ simulated network; see [docs/providers.md](docs/providers.md) for which ones are
 
 ```bash
 uv sync                                       # install, with the development tools
-uv run pytest                                 # about 2,400 tests, offline, about a minute
+uv run pytest                                 # about 2,550 tests, offline, about two minutes
 uv run mypy --strict src/orqestra             # types
 uv run ruff check src/orqestra tests scripts examples
 uv run python scripts/sync_exports.py         # after adding a public name

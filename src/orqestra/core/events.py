@@ -138,6 +138,8 @@ __all__ = [
     "ToolCallStart",
     "ToolCompleted",
     "ToolFailed",
+    "ToolOutcomeChecked",
+    "ToolUndone",
     "ToolRequested",
     "ToolStarted",
     "UnknownEvent",
@@ -1137,6 +1139,38 @@ class ToolFailed(Event):
     _summary_fields: ClassVar[tuple[str, ...]] = ("tool_name", "call_id", "attempt")
 
 
+class ToolOutcomeChecked(Event):
+    """Orqestra found out whether a side-effecting tool call had acted, before deciding to run it (again).
+
+    ``source`` is ``check`` when the tool's own check function was asked, ``store``
+    when the idempotency store already knew (the action completed earlier: its first
+    result is given back and the tool does not run). ``outcome``: ``done``,
+    ``not_done`` (safe to run, with the same idempotency key) or ``unknown`` (the run
+    stops with ``ToolOutcomeUnknownError``).
+    """
+
+    type: Literal["tool.outcome_checked"] = "tool.outcome_checked"
+    call_id: str
+    tool_name: str
+    idempotency_key: str
+    outcome: Literal["done", "not_done", "unknown"]
+    source: Literal["check", "store"] = "check"
+    reason: str | None = None
+    _summary_fields: ClassVar[tuple[str, ...]] = ("tool_name", "outcome", "source")
+
+
+class ToolUndone(Event):
+    """A completed side effect was reversed with its tool's ``undo`` function (or the undo failed: ``ok=False``)."""
+
+    type: Literal["tool.undone"] = "tool.undone"
+    call_id: str
+    tool_name: str
+    idempotency_key: str
+    ok: bool = True
+    error: ErrorInfo | None = None
+    _summary_fields: ClassVar[tuple[str, ...]] = ("tool_name", "ok")
+
+
 # --------------------------------------------------------------- approvals
 
 
@@ -1273,6 +1307,8 @@ AnyEvent = Annotated[
     | ToolStarted
     | ToolCompleted
     | ToolFailed
+    | ToolOutcomeChecked
+    | ToolUndone
     | ApprovalRequested
     | ApprovalResolved
     | GuardrailTriggered

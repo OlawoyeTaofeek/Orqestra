@@ -595,8 +595,28 @@ def test_library_timeout_in_a_side_effect_tool_means_outcome_unknown(error: Exce
     assert len(runs) == 1
 
 
-def test_connection_error_in_a_side_effect_tool_is_never_retried() -> None:
-    work, runs = _raising(ConnectionError("refused"), side_effects=True)
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionRefusedError(), httpx.ConnectError("no route"), _http_error(402), _http_error(400), ToolExecutionError("declined")],
+    ids=lambda value: type(value).__name__,
+)
+def test_a_side_effect_tool_that_certainly_did_not_act_reports_the_failure_once(error: Exception) -> None:
+    work, runs = _raising(error, side_effects=True)
     out = run(ToolExecutor([work]).execute(call("work")))
 
     assert out.is_error and len(runs) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionError("reset"), ConnectionResetError(), httpx.ReadError("dropped"), httpx.RemoteProtocolError("closed"), _http_error(500), KeyError("a bug")],
+    ids=lambda value: type(value).__name__,
+)
+def test_a_dropped_connection_or_crash_in_a_side_effect_tool_means_outcome_unknown(error: Exception) -> None:
+    """The model must never hear "failed" when the payment may have gone through: it would pay again."""
+    work, runs = _raising(error, side_effects=True)
+
+    with pytest.raises(ToolOutcomeUnknownError):
+        run(ToolExecutor([work]).execute(call("work")))
+
+    assert len(runs) == 1

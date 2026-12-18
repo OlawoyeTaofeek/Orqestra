@@ -52,6 +52,9 @@ from orqestra import (
     settings as settings,
 )
 from orqestra import (
+    stores as stores,
+)
+from orqestra import (
     testing as testing,
 )
 from orqestra import (

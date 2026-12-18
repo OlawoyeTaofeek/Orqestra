@@ -18,9 +18,20 @@ timeout, a denial) become ``is_error=True`` results, because the model can often
 fix them. *Control* errors (cancellation, budget, deadline, ``ToolFatalError``,
 ``ToolOutcomeUnknownError``, approval or hook failures) propagate and stop the run.
 
-A tool with ``side_effects=True`` that is not ``idempotent`` is **never retried**,
-and if it times out the executor raises ``ToolOutcomeUnknownError`` (it may or may
-not have happened), instead of telling the model it failed.
+Side-effecting tools (``side_effects=True``: payments, messages, writes) run
+under stricter rules, so an action never happens twice:
+
+* The call is **claimed** in the ``IdempotencyStore`` under its idempotency key
+  before it runs. A key that already completed gives back its first result without
+  running; a key another run is working on is refused.
+* It is **not retried** unless it is also ``idempotent``.
+* A failure is reported to the model only when it is **certain** the action did not
+  happen (see ``orqestra.tools.effects.certainly_not_done``). Otherwise the tool's
+  ``check`` function is asked; ``done`` gives its result, ``not_done`` allows one more
+  run with the same key, and ``unknown`` (or no check) raises
+  ``ToolOutcomeUnknownError`` instead of telling the model it failed.
+* Each completed action is recorded on the run (``RunContext.side_effects``), and
+  ``undo(ctx)`` reverses them, newest first, with each tool's ``undo`` function.
 
 >>> executor = ToolExecutor([get_weather, send_sms], approvals=CliApprovals(), hooks=hooks)
 >>> results = await executor.execute_many(response.tool_calls, ctx)
@@ -33,16 +44,18 @@ import asyncio
 import contextlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
 from orqestra.core.blocks import ToolCall, ToolResult
-from orqestra.core.context import RunContext, ToolCallContext
+from orqestra.core.context import RunContext, SideEffect, ToolCallContext, current_run_context
 from orqestra.core.errors import (
     AgentTimeoutError,
     ApprovalError,
     ApprovalExpiredError,
     BudgetExceededError,
+    CompensationError,
     GuardrailViolationError,
     HookError,
     OperationCancelledError,
@@ -50,6 +63,7 @@ from orqestra.core.errors import (
     ToolError,
     ToolFatalError,
     ToolNotFoundError,
+    ToolDefinitionError,
     ToolOutcomeUnknownError,
     ToolPermissionDeniedError,
     ToolTimeoutError,
@@ -61,8 +75,10 @@ from orqestra.core.events import (
     GuardrailTriggered,
     ToolCompleted,
     ToolFailed,
+    ToolOutcomeChecked,
     ToolRequested,
     ToolStarted,
+    ToolUndone,
     preview,
 )
 from orqestra.core.hooks import HookManager
@@ -70,14 +86,18 @@ from orqestra.core.ids import idempotency_key, new_approval_id
 from orqestra.core.protocols import (
     ApprovalDecision,
     ApprovalHandler,
+    IdempotencyRecord,
+    IdempotencyStore,
     Tool,
     ToolRegistry,
 )
+from orqestra.core.stores import InMemoryIdempotencyStore
 from orqestra.tools.decorator import ToolPolicy, failure_from_exception
+from orqestra.tools.effects import Outcome, call_user_function, certainly_not_done
 from orqestra.tools.guards import GuardRequest, ToolGuard, evaluate_guards
 from orqestra.tools.registry import Toolbox, policy_of
 
-__all__ = ["ToolExecution", "ToolExecutor"]
+__all__ = ["ToolExecution", "ToolExecutor", "UndoReport"]
 
 # Errors that end the run instead of being reported to the model.
 _CONTROL_ERRORS = (
@@ -124,6 +144,25 @@ class ToolExecution:
         return self.result.to_message(name=self.call.name)
 
 
+@dataclass(frozen=True, slots=True)
+class UndoReport:
+    """What ``ToolExecutor.undo`` did.
+
+    Attributes:
+        undone: Side effects reversed, newest first.
+        skipped: Side effects whose tool has no ``undo`` function (they stand).
+        failed: Side effects whose undo raised, with the error (``undo`` raises ``CompensationError`` then).
+    """
+
+    undone: tuple[SideEffect, ...] = ()
+    skipped: tuple[SideEffect, ...] = ()
+    failed: tuple[tuple[SideEffect, BaseException], ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return not self.failed
+
+
 class ToolExecutor:
     """Runs tool calls. See the module docstring for the pipeline.
 
@@ -137,6 +176,11 @@ class ToolExecutor:
         max_parallel: How many tool calls of one step may run at once.
         max_retry_delay: Cap for the retry backoff, in seconds.
         backoff: Multiplier applied to the retry delay after each failed attempt.
+        idempotency: Where side-effecting calls are claimed and their results kept (``IdempotencyStore``).
+            In memory by default; pass ``orqestra.stores.SQLiteIdempotencyStore`` so a restarted process,
+            or another worker, never repeats an action.
+        claim_lease: Seconds during which another run's unfinished claim counts as "still running" (refused);
+            after that it counts as cut off by a crash, and the tool's ``check`` decides.
     """
 
     def __init__(
@@ -151,6 +195,8 @@ class ToolExecutor:
         max_parallel: int = 8,
         max_retry_delay: float = 30.0,
         backoff: float = 2.0,
+        idempotency: IdempotencyStore | None = None,
+        claim_lease: float = 300.0,
     ) -> None:
         if max_parallel < 1:
             raise ValueError("max_parallel must be at least 1.")
@@ -160,6 +206,9 @@ class ToolExecutor:
 
         if backoff < 1:
             raise ValueError("backoff must be at least 1.")
+
+        if claim_lease < 0:
+            raise ValueError("claim_lease cannot be negative.")
 
         self.tools: Toolbox | ToolRegistry = (
             tools if isinstance(tools, (Toolbox, ToolRegistry)) else Toolbox(*tools)
@@ -172,6 +221,8 @@ class ToolExecutor:
         self.max_parallel = max_parallel
         self.max_retry_delay = max_retry_delay
         self.backoff = backoff
+        self.idempotency: IdempotencyStore = idempotency if idempotency is not None else InMemoryIdempotencyStore()
+        self.claim_lease = claim_lease
 
     # ================================================================ public
     def specs(self) -> list[Any]:
@@ -191,7 +242,7 @@ class ToolExecutor:
         Raises:
             OperationCancelledError, AgentTimeoutError, BudgetExceededError: The run must stop.
             ToolFatalError: A tool declared the failure unrecoverable.
-            ToolOutcomeUnknownError: A side-effecting tool timed out; it may have run.
+            ToolOutcomeUnknownError: A side-effecting tool may or may not have acted, and its check could not tell.
             ApprovalError, HookError, GuardrailViolationError: See the module docstring.
         """
         ctx = context if context is not None else RunContext()
@@ -312,7 +363,10 @@ class ToolExecutor:
             call = _apply_decision(call, decision)
 
         # 5. Run -----------------------------------------------------------
-        tool_ctx = ctx.tool_context(call, attempt=1, occurrence=occurrence)
+        tool_ctx = ctx.tool_context(call, attempt=1, occurrence=occurrence, key=_business_key(policy, call))
+
+        if policy.side_effects:
+            return await self._run_side_effect(ctx, call, tool, tool_ctx, decision, started)
 
         return await self._run(ctx, call, tool, tool_ctx, decision, started)
 
@@ -363,15 +417,14 @@ class ToolExecutor:
         return decision
 
     # ------------------------------------------------------------------ run
-    async def _run(
-        self,
-        ctx: RunContext,
-        call: ToolCall,
-        tool: Tool,
-        tool_ctx: ToolCallContext,
-        approval: ApprovalDecision | None,
-        started: float,
-    ) -> ToolExecution:
+    async def _attempts(
+        self, ctx: RunContext, call: ToolCall, tool: Tool, tool_ctx: ToolCallContext
+    ) -> tuple[Any, ToolError | None, BaseException | None, int]:
+        """Run the tool, retrying what may be retried.
+
+        Returns ``(value, None, None, attempts)`` on success, else ``(None, error, raised, attempts)`` where
+        ``raised`` is the exception the tool raised. Control errors propagate.
+        """
         policy = policy_of(tool)
         max_attempts = 1 + policy.retries
         delay = policy.retry_delay
@@ -397,25 +450,227 @@ class ToolExecutor:
                 raise
             except Exception as exc:
                 error = _as_tool_error(exc, call.name)
-                elapsed = _ms(ctx, attempt_started)
-
-                if isinstance(error, ToolTimeoutError) and not policy.safe_to_retry:
-                    unknown = ToolOutcomeUnknownError(tool_name=call.name, tool_call_id=call.id, run_id=ctx.run_id, raw_error=error)
-                    ctx.emit(ToolFailed(call_id=call.id, tool_name=call.name, error=ErrorInfo.from_exception(unknown), attempt=attempt, will_retry=False, duration_ms=elapsed))
-
-                    raise unknown from error
-
                 will_retry = error.retryable and policy.safe_to_retry and attempt < max_attempts
-                ctx.emit(ToolFailed(call_id=call.id, tool_name=call.name, error=ErrorInfo.from_exception(error), attempt=attempt, will_retry=will_retry, duration_ms=elapsed))
+                ctx.emit(ToolFailed(call_id=call.id, tool_name=call.name, error=ErrorInfo.from_exception(error), attempt=attempt, will_retry=will_retry, duration_ms=_ms(ctx, attempt_started)))
 
                 if will_retry:
                     await ctx.clock.sleep(min(delay, self.max_retry_delay))
                     delay *= self.backoff
                     continue
 
-                return await self._failed(ctx, call, error, attempt, approval, started)
+                return None, error, exc, attempt
 
-            return await self._succeeded(ctx, call, policy, value, attempt, approval, started)
+            return value, None, None, attempt
+
+    async def _run(
+        self,
+        ctx: RunContext,
+        call: ToolCall,
+        tool: Tool,
+        tool_ctx: ToolCallContext,
+        approval: ApprovalDecision | None,
+        started: float,
+    ) -> ToolExecution:
+        """A tool without side effects: a failure is reported to the model, which may try again."""
+        value, error, _, attempts = await self._attempts(ctx, call, tool, tool_ctx)
+
+        if error is not None:
+            return await self._failed(ctx, call, error, attempts, approval, started)
+
+        return await self._succeeded(ctx, call, policy_of(tool), value, attempts, approval, started)
+
+    # ---------------------------------------------------------- side effects
+    async def _run_side_effect(
+        self,
+        ctx: RunContext,
+        call: ToolCall,
+        tool: Tool,
+        tool_ctx: ToolCallContext,
+        approval: ApprovalDecision | None,
+        started: float,
+    ) -> ToolExecution:
+        """A tool that changes the world: claimed in the store first, never repeated, checked when in doubt."""
+        policy = policy_of(tool)
+        key = tool_ctx.idempotency_key
+        effect = SideEffect(tool_name=call.name, arguments=dict(call.arguments), idempotency_key=key, call_id=call.id, run_id=ctx.run_id)
+        existing = self.idempotency.claim(key, tool_name=call.name, arguments=call.arguments, run_id=ctx.run_id)
+
+        if existing is not None and existing.status == "started" and existing.run_id == ctx.run_id:
+            # the same action asked for twice in this run (two identical calls at once): wait for the first one
+            existing = await self._await_claim(ctx, key, policy)
+
+            if existing is None:  # the first one certainly failed and gave the key back: this call may try
+                existing = self.idempotency.claim(key, tool_name=call.name, arguments=call.arguments, run_id=ctx.run_id)
+
+        if existing is not None:
+            if existing.status == "completed":
+                # given back, not done again; it is not this call's side effect, so this run never undoes it
+                ctx.emit(ToolOutcomeChecked(call_id=call.id, tool_name=call.name, idempotency_key=key, outcome="done", source="store", reason="It already happened; its first result is given back and it does not run again."))
+                stored = _stored_result(existing.result, call)
+
+                return await self._succeeded(ctx, call, policy, stored.content, 0, approval, started, cached=True, is_error=stored.is_error)
+
+            age = (datetime.now(UTC) - existing.started_at).total_seconds()
+
+            if age < self.claim_lease:
+                raise self._unknown(ctx, call, key, f"the same action is already in progress (run {existing.run_id}, claimed {age:.0f} seconds ago)")
+
+            outcome = await self._check(ctx, call, policy, effect, f"an earlier attempt (run {existing.run_id}) started it and never recorded how it ended")
+
+            if outcome.status == "done":
+                return await self._done(ctx, call, policy, effect, outcome.result, 0, approval, started)
+
+            if outcome.status == "unknown":
+                raise self._unknown(ctx, call, key, outcome.reason)
+
+            if self.idempotency.take_over(key, token=existing.token, run_id=ctx.run_id) is None:
+                raise self._unknown(ctx, call, key, "another run took the same action over at the same moment")
+
+        for round_number in (1, 2):  # a second round only after the check said the first did not act
+            value, error, raised, attempts = await self._attempts(ctx, call, tool, tool_ctx)
+
+            if error is None:
+                return await self._done(ctx, call, policy, effect, value, attempts, approval, started)
+
+            if raised is not None and certainly_not_done(raised):
+                self.idempotency.release(key)
+
+                return await self._failed(ctx, call, error, attempts, approval, started)
+
+            outcome = await self._check(ctx, call, policy, effect, f"it failed in a way that does not show whether it acted ({error})")
+
+            if outcome.status == "done":
+                return await self._done(ctx, call, policy, effect, outcome.result, attempts, approval, started)
+
+            if outcome.status == "unknown":
+                raise self._unknown(ctx, call, key, outcome.reason, raw=error)
+
+            if round_number == 2:  # the check says it did not act: a plain failure the model may hear about
+                self.idempotency.release(key)
+
+                return await self._failed(ctx, call, error, attempts, approval, started)
+
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _await_claim(self, ctx: RunContext, key: str, policy: ToolPolicy) -> IdempotencyRecord | None:
+        """Wait (up to the tool's timeout) for a claim held by this run to finish; the record then, or ``None`` if released."""
+        limit = policy.timeout if policy.timeout is not None else (self.default_timeout or 60.0)
+        deadline = asyncio.get_running_loop().time() + limit
+        record = self.idempotency.get(key)
+
+        while record is not None and record.status == "started" and asyncio.get_running_loop().time() < deadline:
+            ctx.cancel.raise_if_cancelled()
+            await asyncio.sleep(0.01)
+            record = self.idempotency.get(key)
+
+        return record
+
+    async def _done(
+        self,
+        ctx: RunContext,
+        call: ToolCall,
+        policy: ToolPolicy,
+        effect: SideEffect,
+        value: Any,
+        attempts: int,
+        approval: ApprovalDecision | None,
+        started: float,
+    ) -> ToolExecution:
+        """The action happened: record it in the store first (a crash after this replays it), then on the run."""
+        self.idempotency.complete(effect.idempotency_key, ToolResult.from_value(call.id, value).model_dump(mode="json"))
+        ctx.record_side_effect(replace(effect, result=value))
+
+        return await self._succeeded(ctx, call, policy, value, attempts, approval, started)
+
+    async def _check(self, ctx: RunContext, call: ToolCall, policy: ToolPolicy, effect: SideEffect, why: str) -> Outcome:
+        """Ask the tool's ``check`` function whether the action happened. Never raises: a failing check is ``unknown``."""
+        if policy.check is None:
+            found = Outcome.unknown(f"{why}, and '{call.name}' has no check function to find out")
+        else:
+            timeout = policy.timeout if policy.timeout is not None else self.default_timeout
+
+            try:
+                answer = await call_user_function(policy.check, effect, timeout=timeout)
+            except _CONTROL_ERRORS:
+                raise
+            except Exception as exc:
+                found = Outcome.unknown(f"{why}, and its check failed: {type(exc).__name__}: {exc}")
+            else:
+                found = answer if isinstance(answer, Outcome) else Outcome.unknown(
+                    f"{why}, and its check returned {type(answer).__name__} instead of an Outcome"
+                )
+
+        ctx.emit(ToolOutcomeChecked(call_id=call.id, tool_name=call.name, idempotency_key=effect.idempotency_key, outcome=found.status, source="check", reason=found.reason or why))
+
+        return found
+
+    @staticmethod
+    def _unknown(ctx: RunContext, call: ToolCall, key: str, reason: str | None, *, raw: BaseException | None = None) -> ToolOutcomeUnknownError:
+        text = (
+            f"The outcome of '{call.name}' is unknown: {reason or 'it may or may not have acted'}. It will not run again "
+            f"automatically. Look it up with idempotency key {key!r}, then record the answer in the executor's idempotency "
+            "store: complete(key, result) if it happened, release(key) if it did not."
+        )
+        error = ToolOutcomeUnknownError(text, tool_name=call.name, tool_call_id=call.id, run_id=ctx.run_id, idempotency_key=key, raw_error=raw)
+        ctx.emit(ToolFailed(call_id=call.id, tool_name=call.name, error=ErrorInfo.from_exception(error), attempt=1, will_retry=False))
+
+        return error
+
+    # ------------------------------------------------------------------ undo
+    async def undo(self, context: RunContext | None = None) -> UndoReport:
+        """Reverse the run's completed side effects, newest first, with each tool's ``undo`` function.
+
+        Only actions this run performed are reversed: a result given back from the idempotency store (the action
+        was done by an earlier call or run) is not this run's to undo. Each undo gets the ``SideEffect`` (send ``effect.undo_key`` to the other system, so the reverse
+        action also happens once). An effect whose tool has no ``undo`` is left alone and reported as skipped.
+
+        Raises:
+            CompensationError: An undo failed. ``.completed`` lists the keys undone, ``.pending`` the ones a
+                person must still reverse. Never ignore it: some effects stand and others were reversed.
+        """
+        ctx = context if context is not None else current_run_context()
+
+        if ctx is None:
+            raise ValueError("undo() needs the run whose side effects to reverse: pass context=.")
+
+        undone: list[SideEffect] = []
+        skipped: list[SideEffect] = []
+        failed: list[tuple[SideEffect, BaseException]] = []
+
+        for effect in reversed(ctx.side_effects):
+            tool = self.tools.get(effect.tool_name)
+            policy = policy_of(tool) if tool is not None else None
+
+            if policy is None or policy.undo is None:
+                skipped.append(effect)
+                continue
+
+            timeout = policy.timeout if policy.timeout is not None else self.default_timeout
+
+            try:
+                await call_user_function(policy.undo, effect, timeout=timeout)
+            except Exception as exc:
+                failed.append((effect, exc))
+                ctx.emit(ToolUndone(call_id=effect.call_id, tool_name=effect.tool_name, idempotency_key=effect.idempotency_key, ok=False, error=ErrorInfo.from_exception(exc)))
+                continue
+
+            ctx.forget_side_effect(effect)
+            undone.append(effect)
+            ctx.emit(ToolUndone(call_id=effect.call_id, tool_name=effect.tool_name, idempotency_key=effect.idempotency_key))
+
+        report = UndoReport(tuple(undone), tuple(skipped), tuple(failed))
+
+        if failed:
+            lines = "; ".join(f"{e.tool_name} {dict(e.arguments)} (key {e.idempotency_key}): {type(x).__name__}: {x}" for e, x in failed)
+
+            raise CompensationError(
+                f"{len(failed)} side effect(s) could not be undone and need a person: {lines}",
+                completed=[e.idempotency_key for e in undone],
+                pending=[e.idempotency_key for e, _ in failed],
+                raw_error=failed[0][1],
+            )
+
+        return report
 
     async def _invoke(
         self, ctx: RunContext, tool: Tool, call: ToolCall, tool_ctx: ToolCallContext, policy_timeout: float | None
@@ -468,9 +723,10 @@ class ToolExecutor:
         attempts: int,
         approval: ApprovalDecision | None,
         started: float,
+        *,
+        cached: bool = False,
+        is_error: bool = False,
     ) -> ToolExecution:
-        is_error = False
-
         if self.hooks is not None:
             after = await self.hooks.tool_after(call, value, False, ctx)
             value, is_error = after.result, after.is_error
@@ -478,9 +734,9 @@ class ToolExecutor:
         limit = policy.max_result_chars if policy.max_result_chars is not None else self.default_max_result_chars
         result = ToolResult.from_value(call.id, value, max_chars=limit, is_error=is_error)
         duration = _ms(ctx, started)
-        ctx.emit(ToolCompleted(call_id=call.id, tool_name=call.name, result_preview=_preview(result), is_error=is_error, duration_ms=duration))
+        ctx.emit(ToolCompleted(call_id=call.id, tool_name=call.name, result_preview=_preview(result), is_error=is_error, duration_ms=duration, cached=cached))
 
-        return ToolExecution(call, result, duration, attempts, False, None, approval)
+        return ToolExecution(call, result, duration, attempts, cached, None, approval)
 
     async def _failed(
         self,
@@ -530,6 +786,30 @@ class ToolExecutor:
 # ============================================================================
 # HELPERS
 # ============================================================================
+
+
+def _business_key(policy: ToolPolicy, call: ToolCall) -> str | None:
+    """The tool's own idempotency key for this call (``tool:key``), or ``None`` to use the run-based key."""
+    if policy.idempotency_key is None:
+        return None
+
+    try:
+        value = policy.idempotency_key(call.arguments)
+    except Exception as exc:
+        raise ToolDefinitionError(f"The idempotency_key function of '{call.name}' failed: {type(exc).__name__}: {exc}") from exc
+
+    if not isinstance(value, str) or not value.strip():
+        raise ToolDefinitionError(f"The idempotency_key function of '{call.name}' must return a non-empty string.")
+
+    return f"{call.name}:{value}"
+
+
+def _stored_result(data: Mapping[str, Any] | None, call: ToolCall) -> ToolResult:
+    """The result an earlier, completed attempt recorded, addressed to this call."""
+    if not data:
+        return ToolResult(tool_call_id=call.id, content="")
+
+    return ToolResult.model_validate({**data, "tool_call_id": call.id})
 
 
 def _apply_decision(call: ToolCall, decision: ApprovalDecision) -> ToolCall:

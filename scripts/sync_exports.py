@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parent.parent
 ROOT = REPO / "src" / "orqestra"
 CORE_MODULES = [
     "errors", "ids", "models", "blocks", "messages", "usage", "types", "events", "media", "protocols", "context", "settings",
-    "hooks", "serialization", "jsonschema",
+    "hooks", "serialization", "jsonschema", "stores",
 ]  # fmt: skip
 START, END = "# sync-exports:start", "# sync-exports:end"
 
@@ -44,6 +44,7 @@ PUBLIC: dict[str, tuple[str, list[str]]] = {
     "media": ("Embeddings, images, speech, transcription and video.", ["llm.media", "core.media"]),
     "providers": ("The adapters that talk to each AI company, and how to add one.", ["llm.providers", "llm.registry"]),
     "serialization": ("Saving and loading Orqestra objects, redaction and ids.", ["core.serialization", "core.ids"]),
+    "stores": ("Where budgets, side-effect records, conversations and checkpoints are kept.", ["core.stores", "storage.sqlite"]),
 }
 PACKAGES = {  # public as they are: their own __init__ lists the names
     "tools": "Tools, the tool loop, permission rules and tool schemas.",

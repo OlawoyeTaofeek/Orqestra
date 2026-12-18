@@ -46,7 +46,7 @@ oq.errors.RateLimitError           # everything else is in a module
 | `oq.ToolExecution` | The outcome of one tool call |
 | `oq.ToolLoop` | Calls the model and its tools until the model answers |
 | `oq.ToolLoopResult` | What a `ToolLoop` run produced |
-| `oq.ToolOutcomeUnknownError` | A tool with side effects started, but its outcome was never recorded |
+| `oq.ToolOutcomeUnknownError` | A tool with side effects may or may not have acted, and Orqestra cannot tell which |
 | `oq.Usage` | Normalised token usage for one request (or a sum of several) |
 | `oq.arun_tools` | Run the tool calls of one model turn and return the outcomes in the same order |
 | `oq.assistant` | Build an assistant message |
@@ -65,26 +65,27 @@ oq.errors.RateLimitError           # everything else is in a module
 
 | Module | What it is for | Names |
 |---|---|---|
-| [`oq.errors`](#oqerrors) | Every error Orqestra raises, and how provider failures are turned into them. | 133 |
+| [`oq.errors`](#oqerrors) | Every error Orqestra raises, and how provider failures are turned into them. | 134 |
 | [`oq.testing`](#oqtesting) | Test without a network, a key or a bill. | 3 |
 | [`oq.messages`](#oqmessages) | Messages and the parts inside them: text, images, files, tool calls. | 62 |
 | [`oq.types`](#oqtypes) | Requests, responses, usage and the options a call takes. | 27 |
-| [`oq.events`](#oqevents) | Everything that happens in a run, and the pieces of a stream. | 59 |
+| [`oq.events`](#oqevents) | Everything that happens in a run, and the pieces of a stream. | 61 |
 | [`oq.hooks`](#oqhooks) | Code that runs around model and tool calls, including guardrails. | 18 |
-| [`oq.context`](#oqcontext) | The run a call belongs to: budget, deadline, cancellation. | 9 |
+| [`oq.context`](#oqcontext) | The run a call belongs to: budget, deadline, cancellation. | 11 |
 | [`oq.settings`](#oqsettings) | Configuration from `llm.yml`, the environment or code. | 24 |
-| [`oq.protocols`](#oqprotocols) | Interfaces to implement when you extend Orqestra. | 28 |
+| [`oq.protocols`](#oqprotocols) | Interfaces to implement when you extend Orqestra. | 36 |
 | [`oq.routing`](#oqrouting) | Which model goes first, when to retry and when to fall back. | 17 |
 | [`oq.catalog`](#oqcatalog) | What each model can do and what it costs. | 19 |
 | [`oq.media`](#oqmedia) | Embeddings, images, speech, transcription and video. | 22 |
 | [`oq.providers`](#oqproviders) | The adapters that talk to each AI company, and how to add one. | 25 |
 | [`oq.serialization`](#oqserialization) | Saving and loading Orqestra objects, redaction and ids. | 36 |
-| [`oq.tools`](#oqtools) | Tools, the tool loop, permission rules and tool schemas. | 36 |
+| [`oq.stores`](#oqstores) | Where budgets, side-effect records, conversations and checkpoints are kept. | 7 |
+| [`oq.tools`](#oqtools) | Tools, the tool loop, permission rules and tool schemas. | 44 |
 | [`oq.llm`](#oqllm) | The client and its stream objects. | 80 |
 
 ### `oq.errors`
 
-`APIConnectionError`, `APIError`, `APIStatusError`, `APITimeoutError`, `AccountDisabledError`, `AgentError`, `AgentNotFoundError`, `AgentTimeoutError`, `ApprovalError`, `ApprovalExpiredError`, `ApprovalNotFoundError`, `AuthenticationError`, `BadRequestError`, `BudgetExceededError`, `CapabilityMismatchError`, `ChunkingError`, `CircuitBreakerOpenError`, `ClassificationError`, `CollectionNotFoundError`, `CompensationError`, `ConfigFileError`, `ConfigResolutionError`, `ConfigurationError`, `ConfigurationReferenceCycleError`, `ConfigurationReferenceError`, `ConflictError`, `ContentFilterError`, `ContentPolicyViolationError`, `ContextLengthExceededError`, `ContextWindowExceededError`, `ConversationError`, `CredentialsExpiredError`, `Denied`, `DimensionMismatchError`, `DocumentTooLargeError`, `EmbeddingError`, `EmptyDocumentError`, `EncryptedDocumentError`, `EnvironmentVariableMissingError`, `ExporterError`, `ExpressionError`, `ExtractionError`, `FallbackExhaustedError`, `Fatal`, `FlowError`, `FlowStepError`, `FlowValidationError`, `GuardrailViolationError`, `HookError`, `IndexingError`, `IngestionError`, `InternalServerError`, `InvalidMessageError`, `InvalidModelReferenceError`, `InvalidRequestError`, `InvalidResponseError`, `LoopDetectedError`, `MCPAuthenticationError`, `MCPConnectionError`, `MCPError`, `MCPProtocolError`, `MCPServerNotFoundError`, `MCPTimeoutError`, `MaxIterationsExceededError`, `MaxStepsError`, `MissingCredentialsError`, `ModelDeprecatedError`, `ModelLoadingError`, `ModelNotFoundError`, `NotFoundError`, `OperationCancelledError`, `OrqestraError`, `OutputTruncatedError`, `OverloadedError`, `PROVIDER_ERROR_CODES`, `ParsingError`, `PayloadTooLargeError`, `PermissionDeniedError`, `PricingUnavailableError`, `ProviderAPIError`, `ProviderAlreadyRegisteredError`, `ProviderConnectionError`, `ProviderError`, `ProviderNotInstalledError`, `ProviderServerError`, `ProviderTimeoutError`, `QuotaExceededError`, `RateLimitError`, `RegionNotSupportedError`, `RequestTooLargeError`, `RerankError`, `RetrievalError`, `RetryExhaustedError`, `RoutingError`, `RunError`, `RunNotFoundError`, `RunStateError`, `SchemaVersionError`, `SecretInConfigError`, `SerializationError`, `ServerError`, `ServiceUnavailableError`, `StorageConnectionError`, `StorageError`, `StreamError`, `StreamInterruptedError`, `StreamTimeoutError`, `StructuredOutputError`, `ToolArgumentsError`, `ToolDefinitionError`, `ToolError`, `ToolExecutionError`, `ToolFatalError`, `ToolNotFoundError`, `ToolOutcomeUnknownError`, `ToolPermissionDeniedError`, `ToolTimeoutError`, `UnknownProviderError`, `UnprocessableEntityError`, `UnsupportedFeatureError`, `UnsupportedFileTypeError`, `UnsupportedMediaError`, `UnsupportedParameterError`, `VectorStoreConnectionError`, `VectorStoreError`, `error_from_exception`, `error_from_response`, `error_from_status`, `is_fallback_eligible`, `is_retryable`, `parse_retry_after`, `register_error_code`, `retry_after_from_headers`
+`APIConnectionError`, `APIError`, `APIStatusError`, `APITimeoutError`, `AccountDisabledError`, `AgentError`, `AgentNotFoundError`, `AgentTimeoutError`, `ApprovalError`, `ApprovalExpiredError`, `ApprovalNotFoundError`, `AuthenticationError`, `BadRequestError`, `BudgetExceededError`, `CapabilityMismatchError`, `ChunkingError`, `CircuitBreakerOpenError`, `ClassificationError`, `CollectionNotFoundError`, `CompensationError`, `ConfigFileError`, `ConfigResolutionError`, `ConfigurationError`, `ConfigurationReferenceCycleError`, `ConfigurationReferenceError`, `ConflictError`, `ContentFilterError`, `ContentPolicyViolationError`, `ContextLengthExceededError`, `ContextWindowExceededError`, `ConversationError`, `CredentialsExpiredError`, `Denied`, `DimensionMismatchError`, `DocumentTooLargeError`, `EmbeddingError`, `EmptyDocumentError`, `EncryptedDocumentError`, `EnvironmentVariableMissingError`, `ExporterError`, `ExpressionError`, `ExtractionError`, `FallbackExhaustedError`, `Fatal`, `FlowError`, `FlowStepError`, `FlowValidationError`, `GuardrailViolationError`, `HookError`, `IndexingError`, `IngestionError`, `InternalServerError`, `InvalidMessageError`, `InvalidModelReferenceError`, `InvalidRequestError`, `InvalidResponseError`, `LoopDetectedError`, `MCPAuthenticationError`, `MCPConnectionError`, `MCPError`, `MCPProtocolError`, `MCPServerNotFoundError`, `MCPTimeoutError`, `MaxIterationsExceededError`, `MaxStepsError`, `MissingCredentialsError`, `ModelDeprecatedError`, `ModelLoadingError`, `ModelNotFoundError`, `NotFoundError`, `OperationCancelledError`, `OrqestraError`, `OutputTruncatedError`, `OverloadedError`, `PROVIDER_ERROR_CODES`, `ParsingError`, `PayloadTooLargeError`, `PermissionDeniedError`, `PricingUnavailableError`, `ProviderAPIError`, `ProviderAlreadyRegisteredError`, `ProviderConnectionError`, `ProviderError`, `ProviderNotInstalledError`, `ProviderServerError`, `ProviderTimeoutError`, `QuotaExceededError`, `RateLimitError`, `RegionNotSupportedError`, `RequestTooLargeError`, `RerankError`, `RetrievalError`, `RetryExhaustedError`, `RoutingError`, `RunError`, `RunNotFoundError`, `RunStateError`, `SchemaVersionError`, `SecretInConfigError`, `SerializationError`, `ServerError`, `ServiceUnavailableError`, `SessionConflictError`, `StorageConnectionError`, `StorageError`, `StreamError`, `StreamInterruptedError`, `StreamTimeoutError`, `StructuredOutputError`, `ToolArgumentsError`, `ToolDefinitionError`, `ToolError`, `ToolExecutionError`, `ToolFatalError`, `ToolNotFoundError`, `ToolOutcomeUnknownError`, `ToolPermissionDeniedError`, `ToolTimeoutError`, `UnknownProviderError`, `UnprocessableEntityError`, `UnsupportedFeatureError`, `UnsupportedFileTypeError`, `UnsupportedMediaError`, `UnsupportedParameterError`, `VectorStoreConnectionError`, `VectorStoreError`, `error_from_exception`, `error_from_response`, `error_from_status`, `is_fallback_eligible`, `is_retryable`, `parse_retry_after`, `register_error_code`, `retry_after_from_headers`
 
 ### `oq.testing`
 
@@ -100,7 +101,7 @@ oq.errors.RateLimitError           # everything else is in a module
 
 ### `oq.events`
 
-`AnyEvent`, `ApprovalRequested`, `ApprovalResolved`, `BudgetExceeded`, `BudgetWarning`, `CitationDelta`, `CustomEvent`, `EVENT_SCHEMA_VERSION`, `EVENT_TYPES`, `ErrorInfo`, `Event`, `EventBus`, `EventHandler`, `EventLog`, `GuardrailTriggered`, `HookExecuted`, `LLMFallbackTriggered`, `LLMRequestCompleted`, `LLMRequestFailed`, `LLMRequestStarted`, `LLMRetryScheduled`, `LLMRouted`, `MessageAdded`, `ReasoningDelta`, `RefusalDelta`, `RunCancelled`, `RunCompleted`, `RunFailed`, `RunPaused`, `RunResumed`, `RunStarted`, `STREAM_EVENT_TYPES`, `StepCompleted`, `StepFailed`, `StepStarted`, `StreamAccumulator`, `StreamEnd`, `StreamErrorEvent`, `StreamEvent`, `StreamRaw`, `StreamStart`, `Subscription`, `TextDelta`, `ToolCallDelta`, `ToolCallEnd`, `ToolCallStart`, `ToolCompleted`, `ToolFailed`, `ToolRequested`, `ToolStarted`, `UnknownEvent`, `UsageEvent`, `UsageLike`, `collect_stream`, `event_from_dict`, `event_from_json`, `event_to_dict`, `parse_stream_event`, `preview`
+`AnyEvent`, `ApprovalRequested`, `ApprovalResolved`, `BudgetExceeded`, `BudgetWarning`, `CitationDelta`, `CustomEvent`, `EVENT_SCHEMA_VERSION`, `EVENT_TYPES`, `ErrorInfo`, `Event`, `EventBus`, `EventHandler`, `EventLog`, `GuardrailTriggered`, `HookExecuted`, `LLMFallbackTriggered`, `LLMRequestCompleted`, `LLMRequestFailed`, `LLMRequestStarted`, `LLMRetryScheduled`, `LLMRouted`, `MessageAdded`, `ReasoningDelta`, `RefusalDelta`, `RunCancelled`, `RunCompleted`, `RunFailed`, `RunPaused`, `RunResumed`, `RunStarted`, `STREAM_EVENT_TYPES`, `StepCompleted`, `StepFailed`, `StepStarted`, `StreamAccumulator`, `StreamEnd`, `StreamErrorEvent`, `StreamEvent`, `StreamRaw`, `StreamStart`, `Subscription`, `TextDelta`, `ToolCallDelta`, `ToolCallEnd`, `ToolCallStart`, `ToolCompleted`, `ToolFailed`, `ToolOutcomeChecked`, `ToolRequested`, `ToolStarted`, `ToolUndone`, `UnknownEvent`, `UsageEvent`, `UsageLike`, `collect_stream`, `event_from_dict`, `event_from_json`, `event_to_dict`, `parse_stream_event`, `preview`
 
 ### `oq.hooks`
 
@@ -108,7 +109,7 @@ oq.errors.RateLimitError           # everything else is in a module
 
 ### `oq.context`
 
-`Budget`, `CancellationToken`, `FakeClock`, `RunContext`, `SystemClock`, `ToolCallContext`, `current_run_context`, `emit_event`, `require_run_context`
+`Budget`, `BudgetHold`, `CancellationToken`, `FakeClock`, `RunContext`, `SideEffect`, `SystemClock`, `ToolCallContext`, `current_run_context`, `emit_event`, `require_run_context`
 
 ### `oq.settings`
 
@@ -116,7 +117,7 @@ oq.errors.RateLimitError           # everything else is in a module
 
 ### `oq.protocols`
 
-`ApprovalDecision`, `ApprovalHandler`, `AsyncCloseable`, `ChatProvider`, `Clock`, `EmbeddingProvider`, `EventSink`, `EventStore`, `Guardrail`, `GuardrailResult`, `GuardrailStage`, `ImageProvider`, `Provider`, `RerankResult`, `Reranker`, `ResponseCache`, `SpeechProvider`, `StreamingProvider`, `Tool`, `ToolContext`, `ToolRegistry`, `TranscriptionProvider`, `VectorMatch`, `VectorRecord`, `VectorStore`, `VideoProvider`, `ensure_implements`, `missing_members`
+`ApprovalDecision`, `ApprovalHandler`, `AsyncCloseable`, `BudgetStore`, `ChatProvider`, `Checkpoint`, `Checkpointer`, `Clock`, `EmbeddingProvider`, `EventSink`, `EventStore`, `Guardrail`, `GuardrailResult`, `GuardrailStage`, `IdempotencyRecord`, `IdempotencyStatus`, `IdempotencyStore`, `ImageProvider`, `Provider`, `RerankResult`, `Reranker`, `ResponseCache`, `SessionRecord`, `SessionStore`, `SpeechProvider`, `StreamingProvider`, `Tool`, `ToolContext`, `ToolRegistry`, `TranscriptionProvider`, `VectorMatch`, `VectorRecord`, `VectorStore`, `VideoProvider`, `ensure_implements`, `missing_members`
 
 ### `oq.routing`
 
@@ -138,9 +139,13 @@ oq.errors.RateLimitError           # everything else is in a module
 
 `ID_PREFIXES`, `RecordCodec`, `RunSnapshot`, `RunStatus`, `canonical_json`, `dump`, `dumps`, `error_from_info`, `id_prefix`, `id_timestamp_ms`, `idempotency_key`, `is_valid_id`, `load`, `load_as`, `loads`, `migrate`, `new_approval_id`, `new_call_id`, `new_event_id`, `new_flow_id`, `new_id`, `new_message_id`, `new_request_id`, `new_run_id`, `new_session_id`, `new_span_id`, `new_step_id`, `new_trace_id`, `read_jsonl`, `record_versions`, `redact`, `register_record`, `stable_hash`, `to_jsonl`, `unregister_record`, `write_jsonl`
 
+### `oq.stores`
+
+`InMemoryBudgetStore`, `InMemoryCheckpointer`, `InMemoryIdempotencyStore`, `InMemorySessionStore`, `SQLiteBudgetStore`, `SQLiteIdempotencyStore`, `budget_fits`
+
 ### `oq.tools`
 
-`AllowTools`, `ArgumentGuard`, `CallLimit`, `DenyTools`, `FunctionGuard`, `FunctionTool`, `GuardAction`, `GuardDecision`, `GuardRequest`, `ParsedDocstring`, `ReadOnly`, `StandaloneToolContext`, `StopReason`, `SyncToolLoopStream`, `ToolExecution`, `ToolExecutor`, `ToolGuard`, `ToolLoop`, `ToolLoopResult`, `ToolLoopStep`, `ToolLoopStream`, `ToolPolicy`, `ToolSchema`, `Toolbox`, `arun_tools`, `build_tool_schema`, `build_tool_schema_from_model`, `ensure_tool`, `evaluate_guards`, `is_tool`, `parse_docstring`, `policy_of`, `run_tools`, `simplify_schema`, `to_strict_schema`, `tool`
+`AllowTools`, `ArgumentGuard`, `CallLimit`, `CheckFunction`, `DenyTools`, `FunctionGuard`, `FunctionTool`, `GuardAction`, `GuardDecision`, `GuardRequest`, `KeyFunction`, `Outcome`, `OutcomeStatus`, `ParsedDocstring`, `ReadOnly`, `SideEffect`, `StandaloneToolContext`, `StopReason`, `SyncToolLoopStream`, `ToolExecution`, `ToolExecutor`, `ToolGuard`, `ToolLoop`, `ToolLoopResult`, `ToolLoopStep`, `ToolLoopStream`, `ToolPolicy`, `ToolSchema`, `Toolbox`, `UndoFunction`, `UndoReport`, `arun_tools`, `build_tool_schema`, `build_tool_schema_from_model`, `certainly_not_done`, `ensure_tool`, `evaluate_guards`, `is_tool`, `parse_docstring`, `policy_of`, `run_tools`, `simplify_schema`, `to_strict_schema`, `tool`
 
 ### `oq.llm`
 

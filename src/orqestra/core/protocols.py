@@ -15,6 +15,9 @@ Model calls                ``ChatProvider``, ``StreamingProvider``, ``Provider``
 Tools                      ``Tool``, ``ToolContext``, ``ToolRegistry``
 Retrieval                  ``VectorStore`` (+ ``VectorRecord``, ``VectorMatch``)
 Observability & storage    ``EventSink``, ``EventStore``
+Shared state               ``BudgetStore``, ``IdempotencyStore`` (+ ``IdempotencyRecord``),
+                           ``SessionStore`` (+ ``SessionRecord``),
+                           ``Checkpointer`` (+ ``Checkpoint``)
 Safety & control           ``Guardrail`` (+ ``GuardrailResult``),
                            ``ApprovalHandler`` (+ ``ApprovalDecision``)
 Infrastructure             ``ResponseCache``, ``Clock``, ``AsyncCloseable``
@@ -44,6 +47,19 @@ The provider contract (read this before writing an adapter)
    rejection of impossible requests and the router's choice of fallback; an
    unknown model should return ``ModelCapabilities.unverified()``.
 
+Shared-state stores
+-------------------
+Budgets, idempotency records, conversations and checkpoints live behind these
+protocols so one process can use the in-memory defaults (``orqestra.core.stores``)
+and many workers can share SQLite, Redis or Postgres without any other change.
+``BudgetStore`` and ``IdempotencyStore`` are **synchronous**: they sit on the hot
+path of every model and tool call, including synchronous code, and must answer in
+about a millisecond. ``SessionStore`` and ``Checkpointer`` are **asynchronous**:
+they move whole conversations and run states.
+
+Every store must make its check-and-write operations **atomic across processes**
+(``reserve``, ``claim``, ``take_over``, ``append``): that is the whole point.
+
 This module imports other ``core`` modules only.
 """
 
@@ -58,6 +74,7 @@ from typing_extensions import get_protocol_members
 
 from .errors import ConfigurationError
 from .events import ApprovalRequested, Event, StreamEvent
+from .messages import Message
 from .media import (
     ImageRequest,
     ImageResponse,
@@ -82,7 +99,10 @@ __all__ = [
     "ApprovalDecision",
     "ApprovalHandler",
     "AsyncCloseable",
+    "BudgetStore",
     "ChatProvider",
+    "Checkpoint",
+    "Checkpointer",
     "Clock",
     "EmbeddingProvider",
     "EventSink",
@@ -90,11 +110,16 @@ __all__ = [
     "Guardrail",
     "GuardrailResult",
     "GuardrailStage",
+    "IdempotencyRecord",
+    "IdempotencyStatus",
+    "IdempotencyStore",
     "ImageProvider",
     "Provider",
     "RerankResult",
     "Reranker",
     "ResponseCache",
+    "SessionRecord",
+    "SessionStore",
     "SpeechProvider",
     "StreamingProvider",
     "Tool",
@@ -528,6 +553,184 @@ class ResponseCache(Protocol):
     async def set(self, key: str, response: ChatResponse, *, ttl_seconds: float | None = None) -> None: ...
 
     async def delete(self, key: str) -> None: ...
+
+
+# ============================================================================
+# SHARED STATE
+# ============================================================================
+
+
+@runtime_checkable
+class BudgetStore(Protocol):
+    """Where a ``Budget`` keeps its counters, so several workers can share one budget.
+
+    Counters are named (``cost_usd``, ``input_tokens``, ``output_tokens``,
+    ``total_tokens``, ``llm_calls``, ``tool_calls``, ``unpriced_calls``) and kept
+    per budget ``name``. A *hold* reserves an amount before work starts, so work
+    running in parallel cannot all spend the same remaining money; ``commit``
+    replaces the hold with what was really used. A hold left by a crashed process
+    expires after ``ttl_seconds`` and stops counting.
+    """
+
+    def reserve(
+        self, name: str, amounts: Mapping[str, float], limits: Mapping[str, float], *, ttl_seconds: float
+    ) -> str | None:
+        """Atomically hold ``amounts`` if, for every counter in ``limits``, used + held + amount <= limit.
+
+        Returns:
+            The hold's id, or ``None`` when it does not fit (nothing is held then).
+        """
+        ...
+
+    def commit(self, name: str, used: Mapping[str, float], *, hold: str | None = None) -> None:
+        """Add ``used`` to the counters and drop ``hold`` (if given), in one step."""
+        ...
+
+    def totals(self, name: str) -> tuple[dict[str, float], dict[str, float]]:
+        """``(used, held)`` for ``name``: what was spent, and what live holds reserve."""
+        ...
+
+    def reset(self, name: str) -> None:
+        """Forget every counter and hold of ``name`` (a new month, a test)."""
+        ...
+
+
+IdempotencyStatus = Literal["started", "completed"]
+"""``started``: the action was claimed and may be running, or may have been cut off. ``completed``: it happened."""
+
+
+class IdempotencyRecord(OrqestraModel):
+    """What an ``IdempotencyStore`` knows about one side-effecting action.
+
+    Attributes:
+        key: The action's idempotency key.
+        tool_name: The tool that performs it.
+        status: ``started`` or ``completed``.
+        arguments: The arguments it was called with.
+        result: For ``completed``: the tool result given to the model, as JSON.
+        run_id: The run that claimed it last.
+        token: Changes on every claim and take-over (for compare-and-set).
+        started_at: When it was claimed (or taken over).
+        finished_at: When it was completed.
+    """
+
+    key: str
+    tool_name: str
+    status: IdempotencyStatus
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] | None = None
+    run_id: str | None = None
+    token: str
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+@runtime_checkable
+class IdempotencyStore(Protocol):
+    """Remembers side-effecting actions by key, so a repeat never acts twice.
+
+    The tool executor ``claim``s a key before it runs a side-effecting tool. A
+    ``completed`` record means the action happened: its first result is given back
+    and the tool does not run. A ``started`` record means another run is doing it,
+    or a crash cut it off: the executor never re-runs it blindly.
+
+    People resolve an unknown outcome here too: ``complete(key, result)`` when the
+    action did happen, ``release(key)`` when it did not.
+    """
+
+    def claim(self, key: str, *, tool_name: str, arguments: Mapping[str, Any], run_id: str | None) -> IdempotencyRecord | None:
+        """Atomically record ``key`` as ``started``. ``None`` means the caller now owns it; else the existing record."""
+        ...
+
+    def take_over(self, key: str, *, token: str, run_id: str | None) -> IdempotencyRecord | None:
+        """Claim a ``started`` record whose ``token`` is still ``token`` (nobody else took it). ``None`` if that changed."""
+        ...
+
+    def complete(self, key: str, result: Mapping[str, Any]) -> None:
+        """Record that the action happened, with the result to give back for repeats."""
+        ...
+
+    def release(self, key: str) -> None:
+        """Forget ``key``: the action certainly did not happen and may run again."""
+        ...
+
+    def get(self, key: str) -> IdempotencyRecord | None:
+        """The record for ``key``, if any."""
+        ...
+
+
+class SessionRecord(OrqestraModel):
+    """A conversation as stored: every message, and a version that grows with each write."""
+
+    session_id: str
+    messages: list[Message] = Field(default_factory=list)
+    version: int = Field(default=0, ge=0)
+    updated_at: datetime | None = None
+
+
+@runtime_checkable
+class SessionStore(Protocol):
+    """Conversation history by session id, safe when two requests arrive at once.
+
+    ``append`` is a compare-and-set on ``version``: it raises
+    ``SessionConflictError`` when the session changed after it was loaded, so two
+    simultaneous turns can never interleave or lose a message.
+    """
+
+    async def load(self, session_id: str) -> SessionRecord:
+        """The session (an empty one at version 0 if it does not exist)."""
+        ...
+
+    async def append(self, session_id: str, messages: Sequence[Message], *, expected_version: int) -> SessionRecord:
+        """Add ``messages`` if the stored version is still ``expected_version``; returns the new record."""
+        ...
+
+    async def clear(self, session_id: str) -> None:
+        """Delete the session."""
+        ...
+
+
+class Checkpoint(OrqestraModel):
+    """A saved run state, so a run can resume after a crash or a long wait for a person.
+
+    Attributes:
+        id: Unique checkpoint id.
+        thread_id: The line of work it belongs to (one conversation, one order).
+        run_id: The run that saved it.
+        step: The step it was saved after.
+        state: Everything needed to resume, as JSON.
+        parent_id: The checkpoint it continues from (for history and forks).
+        created_at: When it was saved.
+    """
+
+    id: str
+    thread_id: str
+    run_id: str | None = None
+    step: int = Field(default=0, ge=0)
+    state: dict[str, Any] = Field(default_factory=dict)
+    parent_id: str | None = None
+    created_at: datetime
+
+
+@runtime_checkable
+class Checkpointer(Protocol):
+    """Saves and loads checkpoints by thread. Durable runs (pause, resume, replay) are built on it."""
+
+    async def put(self, checkpoint: Checkpoint) -> None:
+        """Save ``checkpoint``."""
+        ...
+
+    async def get(self, thread_id: str, checkpoint_id: str | None = None) -> Checkpoint | None:
+        """That checkpoint, or the thread's latest when ``checkpoint_id`` is ``None``."""
+        ...
+
+    async def history(self, thread_id: str, *, limit: int | None = None) -> list[Checkpoint]:
+        """The thread's checkpoints, newest first."""
+        ...
+
+    async def delete(self, thread_id: str) -> None:
+        """Delete every checkpoint of the thread."""
+        ...
 
 
 # ============================================================================

@@ -38,7 +38,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Se
 from types import TracebackType
 from typing import Any, Self
 
-from orqestra.core.context import RunContext, SystemClock, current_run_context
+from orqestra.core.context import BudgetHold, RunContext, SystemClock, current_run_context
 from orqestra.core.errors import (
     AgentTimeoutError,
     CapabilityMismatchError,
@@ -74,6 +74,7 @@ from orqestra.core.settings import (
 )
 from orqestra.core.typed_output import is_structured_type
 from orqestra.core.types import Attempt, ChatRequest, ChatResponse, RoutingDecision
+from orqestra.llm.budgeting import reserve_call
 from orqestra.llm.capabilities import ModelInfo, get_catalog
 from orqestra.llm.model import as_entries
 from orqestra.llm.pricing import Price, apply_cost, price_from_entry
@@ -281,7 +282,20 @@ class LLM:
             return False
 
     def _context(self, context: RunContext | None) -> RunContext:
-        return context or current_run_context() or RunContext(bus=self.bus, clock=self.clock)
+        return context or current_run_context() or self.new_context()
+
+    def new_context(self, **options: Any) -> RunContext:
+        """A fresh run on this client's event bus and clock, with the ``budget:`` limits of the settings file.
+
+        ``options`` are passed to ``RunContext`` (``budget=`` replaces the settings' limits).
+        """
+        options.setdefault("bus", self.bus)
+        options.setdefault("clock", self.clock)
+
+        if "budget" not in options and self.settings.budget.has_limits:
+            options["budget"] = self.settings.budget.to_budget()
+
+        return RunContext(**options)
 
     def _request(
         self,
@@ -426,43 +440,49 @@ class LLM:
             if early is not None:
                 return await self._finish(ctx, target, request, early, model_cls, 0.0, record=False, routing=decision)
 
+            request, hold = reserve_call(ctx, target, request)
+
             try:
-                outcome = await run_with_retry(
-                    lambda target=target, request=request: _guarded(ctx, target.provider.chat(request)),  # type: ignore[misc]
-                    policy=self.retry,
-                    ctx=ctx,
-                    provider=target.provider_name,
-                    model=target.model,
-                    request_id=request.request_id,
-                    rng=self._rng,
-                    first_kind="fallback" if index else "primary",
-                    start_number=len(record) + 1,
-                    record=record,
-                )
-                response = outcome.value
-            except Exception as exc:
-                error = error_from_exception(exc, provider=target.provider_name, model=target.model)
-                recovered = await self.hooks.llm_error(request, error, ctx) if self.hooks is not None else None
+                try:
+                    outcome = await run_with_retry(
+                        lambda target=target, request=request: _guarded(ctx, target.provider.chat(request)),  # type: ignore[misc]
+                        policy=self.retry,
+                        ctx=ctx,
+                        provider=target.provider_name,
+                        model=target.model,
+                        request_id=request.request_id,
+                        rng=self._rng,
+                        first_kind="fallback" if index else "primary",
+                        start_number=len(record) + 1,
+                        record=record,
+                    )
+                    response = outcome.value
+                except Exception as exc:
+                    error = error_from_exception(exc, provider=target.provider_name, model=target.model)
+                    recovered = await self.hooks.llm_error(request, error, ctx) if self.hooks is not None else None
 
-                if recovered is None:
-                    final = self._give_up(ctx, chain, index, state, request, error, began, attempts=len(record))
+                    if recovered is None:
+                        final = self._give_up(ctx, chain, index, state, request, error, began, attempts=len(record))
 
-                    if final is None:
-                        continue
+                        if final is None:
+                            continue
 
-                    if final is exc:
-                        raise
+                        if final is exc:
+                            raise
 
-                    raise final from (exc if final is error else error)
+                        raise final from (exc if final is error else error)
 
-                response = recovered
-            else:
-                self.health.record_success(entry.id)
+                    response = recovered
+                else:
+                    self.health.record_success(entry.id)
 
-            if len(record) > 1 or not response.attempts:
-                response = response.evolve(attempts=list(record))
+                if len(record) > 1 or not response.attempts:
+                    response = response.evolve(attempts=list(record))
 
-            return await self._finish(ctx, target, request, response, model_cls, began, routing=decision)
+                return await self._finish(ctx, target, request, response, model_cls, began, routing=decision, hold=hold)
+            finally:
+                if hold is not None:
+                    hold.release()  # does nothing once settled with the real usage
 
         raise RuntimeError("The model chain was empty.")  # pragma: no cover - the router never returns an empty chain
 
@@ -540,6 +560,7 @@ class LLM:
         *,
         record: bool = True,
         routing: RoutingDecision | None = None,
+        hold: BudgetHold | None = None,
     ) -> ChatResponse:
         latency = max(0.0, (ctx.clock.monotonic() - started) * 1000.0) if record else 0.0
 
@@ -555,7 +576,7 @@ class LLM:
             ]
             response = response.evolve(attempts=attempts, latency_ms=latency, request_id=request.request_id)
             response = response.evolve(usage=apply_cost(response.usage, target.price))
-            ctx.record_usage(response.usage)
+            ctx.record_usage(response.usage, hold=hold)
 
         if routing is not None:
             response = response.evolve(routing=routing)
@@ -680,73 +701,79 @@ class LLM:
 
                 return
 
+            request, hold = reserve_call(ctx, target, request)
+
             try:
-                outcome = await run_with_retry(
-                    lambda target=target, request=request: _guarded(ctx, _open_stream(target.provider, request)),  # type: ignore[misc]
-                    policy=self.retry,
-                    ctx=ctx,
-                    provider=target.provider_name,
+                try:
+                    outcome = await run_with_retry(
+                        lambda target=target, request=request: _guarded(ctx, _open_stream(target.provider, request)),  # type: ignore[misc]
+                        policy=self.retry,
+                        ctx=ctx,
+                        provider=target.provider_name,
+                        model=target.model,
+                        request_id=request.request_id,
+                        rng=self._rng,
+                        first_kind="fallback" if index else "primary",
+                        start_number=len(record) + 1,
+                        record=record,
+                    )
+                except Exception as exc:
+                    error = error_from_exception(exc, provider=target.provider_name, model=target.model)
+                    final = self._give_up(ctx, chain, index, state, request, error, began, attempts=len(record))
+
+                    if final is None:
+                        continue
+
+                    if final is exc:
+                        raise
+
+                    raise final from (exc if final is error else error)
+
+                opening, rest = outcome.value
+                opened = ctx.clock.monotonic()
+                accumulator = StreamAccumulator()
+
+                try:
+                    for event in opening:
+                        accumulator.add(event)
+
+                        yield event
+
+                    async for event in rest:
+                        ctx.check()
+                        accumulator.add(event)
+
+                        yield event
+                except Exception as exc:
+                    error = error_from_exception(exc, provider=target.provider_name, model=target.model)
+                    self._failed(ctx, target, request, error, began, attempts=len(record))
+
+                    if should_fall_back(self.fallback, error):
+                        self.health.record_failure(entry.id, root_error(error), cooldown=self.fallback.cooldown)
+
+                    if error is exc:
+                        raise
+
+                    raise error from exc
+                finally:
+                    await _close_stream(rest)
+
+                self.health.record_success(entry.id)
+                now = ctx.clock.monotonic()
+                streamed_ms = max(0.0, (now - opened) * 1000.0)  # the attempt so far only counts the wait for the first content
+                record[-1] = record[-1].evolve(duration_ms=(record[-1].duration_ms or 0.0) + streamed_ms)
+                response = accumulator.to_response(
                     model=target.model,
+                    provider=target.provider.name,
                     request_id=request.request_id,
-                    rng=self._rng,
-                    first_kind="fallback" if index else "primary",
-                    start_number=len(record) + 1,
-                    record=record,
-                )
-            except Exception as exc:
-                error = error_from_exception(exc, provider=target.provider_name, model=target.model)
-                final = self._give_up(ctx, chain, index, state, request, error, began, attempts=len(record))
+                    latency_ms=max(0.0, (now - began) * 1000.0),
+                ).evolve(attempts=list(record))
+                holder._response = await self._finish(ctx, target, request, response, model_cls, began, routing=decision, hold=hold)
 
-                if final is None:
-                    continue
-
-                if final is exc:
-                    raise
-
-                raise final from (exc if final is error else error)
-
-            opening, rest = outcome.value
-            opened = ctx.clock.monotonic()
-            accumulator = StreamAccumulator()
-
-            try:
-                for event in opening:
-                    accumulator.add(event)
-
-                    yield event
-
-                async for event in rest:
-                    ctx.check()
-                    accumulator.add(event)
-
-                    yield event
-            except Exception as exc:
-                error = error_from_exception(exc, provider=target.provider_name, model=target.model)
-                self._failed(ctx, target, request, error, began, attempts=len(record))
-
-                if should_fall_back(self.fallback, error):
-                    self.health.record_failure(entry.id, root_error(error), cooldown=self.fallback.cooldown)
-
-                if error is exc:
-                    raise
-
-                raise error from exc
+                return
             finally:
-                await _close_stream(rest)
-
-            self.health.record_success(entry.id)
-            now = ctx.clock.monotonic()
-            streamed_ms = max(0.0, (now - opened) * 1000.0)  # the attempt so far only counts the wait for the first content
-            record[-1] = record[-1].evolve(duration_ms=(record[-1].duration_ms or 0.0) + streamed_ms)
-            response = accumulator.to_response(
-                model=target.model,
-                provider=target.provider.name,
-                request_id=request.request_id,
-                latency_ms=max(0.0, (now - began) * 1000.0),
-            ).evolve(attempts=list(record))
-            holder._response = await self._finish(ctx, target, request, response, model_cls, began, routing=decision)
-
-            return
+                if hold is not None:
+                    hold.release()  # does nothing once settled with the real usage
 
     # ============================================================ live prices
     async def arefresh_prices(self) -> dict[str, int | Exception]:

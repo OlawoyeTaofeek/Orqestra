@@ -20,12 +20,12 @@ the interfaces early and painful to retrofit them later.
 Each is a protocol in `core/protocols.py` with an in-memory default and a Redis or Postgres implementation later.
 
 - [ ] **HealthStore**: model health and cooldowns shared across workers (today: `HealthTracker`, per process)
-- [ ] **BudgetStore**: per-run, per-user and per-key spend enforced across workers (today: `Budget`, per process)
-- [ ] **IdempotencyStore**: key to stored result, so a duplicate request returns the first result.
-  Keys already exist (`ids.idempotency_key`); the store does not
-- [ ] **Checkpointer**: save run state after every step, keyed by `thread_id` (Stage 4; there is no protocol yet); built on the `EventStore` journal
-- [ ] **Session** (conversation history, kept separate from run state): `get`, `add`, `clear` by session id; full record stored, trimming only shapes what the model sees;
-  concurrency-safe write (version check or lock); idempotent saves; session ids namespaced per tenant; there is no protocol yet
+- [x] **BudgetStore**: per-run, per-user and per-key spend enforced across workers. *Built 2026-12-18:* reserve-then-settle holds that expire, in memory and SQLite (`orqestra.stores`); Redis is Stage 10
+- [x] **IdempotencyStore**: key to stored result, so a duplicate request returns the first result. *Built 2026-12-18:* claim, take-over by compare-and-set, complete, release; in memory and SQLite
+  Keys come from `ids.idempotency_key`, or the tool's own `idempotency_key=` business key
+- [~] **Checkpointer**: save run state after every step, keyed by `thread_id` (Stage 4); built on the `EventStore` journal. *2026-12-18:* protocol (`put`, `get`, `history`, `delete`) and an in-memory version; SQLite and Postgres come with Stage 4
+- [~] **Session** (conversation history, kept separate from run state): `get`, `add`, `clear` by session id (*2026-12-18:* `SessionStore` protocol as `load`, `append` with a version check that raises `SessionConflictError`, `clear`; in-memory version); full record stored, trimming only shapes what the model sees;
+  concurrency-safe write (version check or lock); idempotent saves; session ids namespaced per tenant (open: idempotent saves, tenant namespaces, SQLite)
 - [ ] **ApprovalStore** (pending requests and decisions, kept apart from the run state): `create`, `get`, `list_pending`, `decide` as compare-and-set, `expire_due`; exact arguments and their hash stored encrypted; there is no protocol yet (today the `ApprovalHandler` is an in-process `await`)
 - [ ] **Secrets resolver** on the run context (per-user keys for tools, delegated auth); keys never reach the model or a trace
 - [ ] **ConcurrencyLimiter / RateLimiter** for model calls (today only `ToolExecutor` limits parallelism)

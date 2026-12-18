@@ -24,12 +24,14 @@ REFUND = [
     Reply.tool("refund", order_id="ORD-1001", amount_ngn=25000),
     "All done.",
 ]
+PAYOUT = Reply.tool("pay_supplier", invoice="INV-77", account="0123456789", amount_ngn=150_000)
 SCRIPTS: dict[str, tuple[list[Any], str]] = {
     "01_basic_chat": (["An API lets programs talk.", "Nice to meet you!", "You sell shoes."], "You sell shoes."),
     "02_streaming": (["Prices fall after harvest."], "Prices fall after harvest."),
     "03_typed_output": ([ORDER], "Chidi, Yaba: NGN 207,500"),
     "04_tools_with_approval": (REFUND, "NGN 25,000 refunded for ORD-1001"),
     "05_routing_and_budget": (["Jollof", "Ugali", "Waakye"], "Stopped: Budget"),
+    "06_payments_never_twice": ([PAYOUT, "Paid.", PAYOUT, "Already paid."], "Transfers at the bank: 1\nPayments given back instead of sent again: 1"),
 }
 
 
@@ -43,7 +45,8 @@ def load(name: str) -> ModuleType:
 
 
 def scripted(replies: list[Any]) -> oq.LLM:
-    return oq.LLM("fake:m", providers={"fake": FakeProvider(replies)}, settings=oq.Settings())
+    fake = FakeProvider(replies, prices=oq.catalog.Price(input=0.15, output=0.6))  # priced, so budgets can be kept
+    return oq.LLM("fake:m", providers={"fake": fake}, settings=oq.Settings())
 
 
 def test_every_example_has_a_script_here() -> None:
