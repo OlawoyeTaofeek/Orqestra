@@ -95,6 +95,7 @@ from orqestra.core.stores import InMemoryIdempotencyStore
 from orqestra.tools.decorator import ToolPolicy, failure_from_exception
 from orqestra.tools.effects import Outcome, call_user_function, certainly_not_done
 from orqestra.tools.guards import GuardRequest, ToolGuard, evaluate_guards
+from orqestra.tools.output import ToolOutput
 from orqestra.tools.registry import Toolbox, policy_of
 
 __all__ = ["ToolExecution", "ToolExecutor", "UndoReport"]
@@ -124,6 +125,7 @@ class ToolExecution:
         cached: A ``tool.before`` hook answered, so the tool did not run.
         error: The exception behind an error result, if any.
         approval: The human's decision, if one was needed.
+        ends_run: The tool declares ``ends_run`` and succeeded, so the run ends with this result.
     """
 
     call: ToolCall
@@ -133,6 +135,7 @@ class ToolExecution:
     cached: bool = False
     error: BaseException | None = None
     approval: ApprovalDecision | None = None
+    ends_run: bool = False
 
     @property
     def is_error(self) -> bool:
@@ -732,11 +735,15 @@ class ToolExecutor:
             value, is_error = after.result, after.is_error
 
         limit = policy.max_result_chars if policy.max_result_chars is not None else self.default_max_result_chars
-        result = ToolResult.from_value(call.id, value, max_chars=limit, is_error=is_error)
+
+        if isinstance(value, ToolOutput):  # content plus its sources, trust and cost
+            result = ToolResult(tool_call_id=call.id, content=value.text(max_chars=limit), is_error=is_error, metadata=value.metadata())
+        else:
+            result = ToolResult.from_value(call.id, value, max_chars=limit, is_error=is_error)
         duration = _ms(ctx, started)
         ctx.emit(ToolCompleted(call_id=call.id, tool_name=call.name, result_preview=_preview(result), is_error=is_error, duration_ms=duration, cached=cached))
 
-        return ToolExecution(call, result, duration, attempts, cached, None, approval)
+        return ToolExecution(call, result, duration, attempts, cached, None, approval, ends_run=policy.ends_run and not is_error)
 
     async def _failed(
         self,

@@ -70,7 +70,7 @@ from datetime import datetime
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import Field
-from typing_extensions import get_protocol_members
+from typing_extensions import TypeVar, get_protocol_members
 
 from .errors import ConfigurationError
 from .events import ApprovalRequested, Event, StreamEvent
@@ -125,6 +125,7 @@ __all__ = [
     "Tool",
     "ToolContext",
     "ToolRegistry",
+    "ToolSource",
     "TranscriptionProvider",
     "VectorMatch",
     "VectorRecord",
@@ -371,9 +372,14 @@ class Reranker(Protocol):
 # ============================================================================
 
 
+DepsT_co = TypeVar("DepsT_co", covariant=True, default=Any)
+
+
 @runtime_checkable
-class ToolContext(Protocol):
+class ToolContext(Protocol[DepsT_co]):
     """What a running tool may know about its call. The runtime supplies it.
+
+    ``ToolContext[ShopDeps]`` types ``ctx.deps`` for an agent made with ``deps_type=ShopDeps``.
 
     Tools that cause side effects (payments, SMS, database writes) should pass
     ``idempotency_key`` to the external system: it is the same on every retry
@@ -392,6 +398,11 @@ class ToolContext(Protocol):
     @property
     def attempt(self) -> int:
         """1 for the first execution, 2 for the first retry, ..."""
+        ...
+
+    @property
+    def deps(self) -> DepsT_co:
+        """The run's ``deps`` (your application's objects), or ``None``."""
         ...
 
     def emit(self, event: Event) -> None:
@@ -414,6 +425,23 @@ class Tool(Protocol):
         Raises:
             ToolError: The tool failed (use the ``ToolError`` subclasses so the
                 runtime knows whether to retry and what to tell the model).
+        """
+        ...
+
+
+@runtime_checkable
+class ToolSource(Protocol):
+    """Something that supplies tools when a run starts: an MCP server, a set of service tools, an agent.
+
+    ``tools=[...]`` on an ``Agent`` accepts tool sources next to plain tools. The source is asked once per run, so it
+    may connect lazily and its tools may change between runs (an MCP server that added a tool).
+    """
+
+    async def get_tools(self) -> Sequence[Tool]:
+        """The tools to offer for this run.
+
+        Raises:
+            OrqestraError: The source cannot supply them (an MCP server that cannot be reached).
         """
         ...
 

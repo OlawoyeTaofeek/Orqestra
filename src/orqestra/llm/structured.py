@@ -65,13 +65,22 @@ def parse_structured(
     try:
         return model.model_validate(data) if isinstance(model, type) and issubclass(model, BaseModel) else validate_structured(model, data)
     except ValidationError as exc:
-        raise StructuredOutputError(
-            f"The model's JSON does not match {name}: {exc.error_count()} problem(s). {exc.errors()[0]['msg']}",
-            text=text,
-            raw_error=exc,
-        ) from exc
+        raise StructuredOutputError(f"The model's JSON does not match {name}: {_problems(exc)}", text=text, raw_error=exc) from exc
     except ValueError as exc:
         raise StructuredOutputError(f"The model's JSON does not match {name}: {exc}", text=text, raw_error=exc) from exc
+
+
+def _problems(error: ValidationError, limit: int = 3) -> str:
+    """``'items': Field required; 'total_ngn': Input should be a valid integer`` (the first few, with where they are)."""
+    parts = []
+
+    for item in error.errors()[:limit]:
+        where = ".".join(str(step) for step in item.get("loc", ()))
+        parts.append(f"'{where}': {item['msg']}" if where else item["msg"])
+
+    more = error.error_count() - limit
+
+    return "; ".join(parts) + (f"; and {more} more" if more > 0 else "")
 
 
 def _allows_null(schema: dict[str, Any]) -> bool:

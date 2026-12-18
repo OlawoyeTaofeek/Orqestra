@@ -95,7 +95,8 @@ Hierarchy::
     │   ├── MaxIterationsExceededError
     │   ├── LoopDetectedError              (the model keeps repeating the same tool call)
     │   ├── AgentNotFoundError
-    │   └── AgentTimeoutError
+    │   ├── AgentTimeoutError
+    │   └── HandoffError                   (too many handoffs, or the same agent entered too often)
     ├── FlowError
     │   ├── FlowValidationError            (build time: cycle, missing dependency)
     │   ├── FlowStepError                  (a step failed)
@@ -216,7 +217,7 @@ __all__ = [
     "StructuredOutputError", "GuardrailViolationError", "HookError",
     "ToolError", "ToolNotFoundError", "ToolArgumentsError", "ToolExecutionError",
     "ToolTimeoutError", "ToolPermissionDeniedError", "ToolOutcomeUnknownError", "ToolFatalError",
-    "AgentError", "MaxIterationsExceededError", "LoopDetectedError", "AgentNotFoundError", "AgentTimeoutError",
+    "AgentError", "MaxIterationsExceededError", "LoopDetectedError", "AgentNotFoundError", "AgentTimeoutError", "HandoffError", "FeatureNotBuiltError",
     "BudgetExceededError", "RetryExhaustedError", "FallbackExhaustedError", "RoutingError",
     "CircuitBreakerOpenError", "OperationCancelledError",
     "FlowError", "FlowValidationError", "FlowStepError", "CompensationError",
@@ -1308,16 +1309,18 @@ class StructuredOutputError(OrqestraError):
     """The model's output didn't parse or validate against the requested schema.
 
     `text` is the raw output and `raw_error` the validation error, so callers can
-    log them or re-prompt the model with the failure.
+    log them or re-prompt the model with the failure. `response` is the model's
+    whole response when there was one (its usage is already counted).
     """
 
     code = "structured_output_invalid"
     default_message = "The model output did not match the requested schema."
 
-    def __init__(self, message: str | None = None, *, text: str = "", raw_error: Any = None) -> None:
+    def __init__(self, message: str | None = None, *, text: str = "", raw_error: Any = None, response: Any = None) -> None:
         super().__init__(message)
         self.text = text
         self.raw_error = raw_error
+        self.response = response
 
 
 class GuardrailViolationError(OrqestraError):
@@ -1598,6 +1601,34 @@ class AgentTimeoutError(AgentError):
 
     def to_dict(self) -> dict[str, Any]:
         return {**super().to_dict(), "timeout": self.timeout}
+
+
+class HandoffError(AgentError):
+    """A run of agents handing work to each other was stopped: more handoffs than ``max_handoffs``, or one agent
+    entered more often than ``max_visits`` (A to B to A to B ...). ``path`` lists the agents in the order they ran."""
+    code = "handoff_error"
+
+    def __init__(self, message: str | None = None, *, path: Sequence[str] = (), limit: str = "") -> None:
+        self.path = list(path)
+        self.limit = limit
+        super().__init__(message or f"The agents handed work to each other too often ({' -> '.join(self.path)}).")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "path": self.path, "limit": self.limit}
+
+
+class FeatureNotBuiltError(ConfigurationError):
+    """An argument was given for a feature that is planned but not built yet. It is refused, never silently ignored.
+    ``feature`` names the argument and ``stage`` the roadmap stage that builds it."""
+    code = "feature_not_built"
+
+    def __init__(self, message: str | None = None, *, feature: str = "", stage: str = "") -> None:
+        self.feature = feature
+        self.stage = stage
+        super().__init__(message or f"'{feature}' is not built yet (planned for {stage}). Remove it for now.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "feature": self.feature, "stage": self.stage}
 
 
 class BudgetExceededError(OrqestraError):

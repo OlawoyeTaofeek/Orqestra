@@ -41,6 +41,7 @@ from orqestra.llm.providers.gemini.translate import (
     finish_from_gemini,
     usage_from_gemini,
 )
+from orqestra.llm.pricing import with_hosted_calls
 
 __all__ = ["translate_stream"]
 
@@ -74,6 +75,7 @@ async def translate_stream(
     text_so_far: list[str] = []
     blocked: Mapping[str, Any] | None = None
     grounding_done = False
+    searches = 0
 
     def open_segment(kind: str) -> int:
         nonlocal segment, segment_kind
@@ -184,6 +186,9 @@ async def translate_stream(
 
             grounding = candidate.get("groundingMetadata")
 
+            if isinstance(grounding, Mapping):
+                searches = max(searches, len(grounding.get("webSearchQueries") or []))
+
             if isinstance(grounding, Mapping) and not grounding_done:
                 found = citations_from(grounding)
 
@@ -232,7 +237,7 @@ async def translate_stream(
             model=model,
         )
 
-    final: Usage = usage_from_gemini(usage_raw)
+    final: Usage = with_hosted_calls(usage_from_gemini(usage_raw), "gemini", "web_search", searches)
     finish: FinishReason = (
         "content_filter"
         if reason is None

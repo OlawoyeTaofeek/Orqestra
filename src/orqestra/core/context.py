@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import inspect
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -263,11 +264,12 @@ class BudgetHold:
         output_tokens: The output tokens reserved: the call must not ask for more.
     """
 
-    __slots__ = ("_done", "_holds", "cost_usd", "output_tokens")
+    __slots__ = ("_done", "_holds", "_spend", "cost_usd", "output_tokens")
 
-    def __init__(self, holds: list[tuple[Budget, str | None]], *, cost_usd: float | None, output_tokens: int) -> None:
+    def __init__(self, holds: list[tuple[Budget, str | None]], *, cost_usd: float | None, output_tokens: int, spend: bool = False) -> None:
         self._holds = holds
         self._done = False
+        self._spend = spend  # money for something that is not a model call (a paid search): no call or tokens counted
         self.cost_usd = cost_usd
         self.output_tokens = output_tokens
 
@@ -277,9 +279,10 @@ class BudgetHold:
             return
 
         self._done = True
+        amounts = {"cost_usd": usage.cost_usd or 0.0} if self._spend else _usage_amounts(usage)
 
         for budget, hold in self._holds:
-            budget._commit(_usage_amounts(usage), hold)
+            budget._commit(amounts, hold)
 
     def release(self) -> None:
         """Drop the reservation: the call did not happen or used nothing."""
@@ -571,7 +574,36 @@ class Budget:
 
         return BudgetHold(holds, cost_usd=cost_usd, output_tokens=output_tokens)
 
-    def _refusal(self, amounts: Mapping[str, float], limits: Mapping[str, float]) -> BudgetExceededError:
+    def reserve_spend(self, cost_usd: float, *, label: str = "") -> BudgetHold:
+        """Reserve money for something that is not a model call (a paid search or crawl), on this budget and its parents.
+
+        Settle the hold with ``Usage(cost_usd=...)`` after the call, or release it if nothing was charged.
+
+        Raises:
+            BudgetExceededError: It does not fit in what is left (nothing is reserved then).
+        """
+        if cost_usd < 0:
+            raise ValueError("cost_usd cannot be negative.")
+
+        amounts = {"cost_usd": cost_usd}
+        holds: list[tuple[Budget, str | None]] = []
+
+        for budget in self.chain():
+            limits = {key: value for key, value in budget._limit_map().items() if key == "cost_usd"}
+            hold = budget.store.reserve(budget.name, amounts, limits, ttl_seconds=budget.hold_ttl) if limits else None
+
+            if limits and hold is None:
+                for done, done_hold in holds:
+                    if done_hold is not None:
+                        done.store.commit(done.name, {}, hold=done_hold)
+
+                raise budget._refusal(amounts, limits, what=label or "this paid call")
+
+            holds.append((budget, hold))
+
+        return BudgetHold(holds, cost_usd=cost_usd, output_tokens=0, spend=True)
+
+    def _refusal(self, amounts: Mapping[str, float], limits: Mapping[str, float], *, what: str = "") -> BudgetExceededError:
         used, held = self.store.totals(self.name)
 
         for counter in _COUNTERS:
@@ -591,7 +623,7 @@ class Budget:
                 text = (
                     f"Budget '{self.name}' cannot cover this call: it may cost up to ${need:.6f} and ${left:.6f} is left of "
                     f"${limit:g} (spent ${used.get(counter, 0.0):.6f}, ${held.get(counter, 0.0):.6f} reserved by calls in progress). "
-                    "Lower max_tokens or raise the limit."
+                    + (f"{what[:1].upper()}{what[1:]} was not sent; raise the limit to allow it." if what else "Lower max_tokens or raise the limit.")
                 )
             else:
                 text = (
@@ -756,6 +788,11 @@ class RunContext:
         cancel: Cancellation token (a new one by default).
         timeout: Seconds the whole run may take, measured on ``clock``.
         attributes: Labels stamped on every event (tenant, environment ...).
+        deps: Your application's own objects for this run (a database handle, the signed-in customer, a typed state
+            object). Tools read it as ``ctx.deps``; it is never sent to the model and never put in events.
+        secrets: Where tools get keys for this run, for apps where each customer brings their own: a function taking
+            a variable name (``"TAVILY_API_KEY"``) and returning the key or ``None`` (it may be async). Shared by every
+            span of the run; never sent to the model and never put in events. Read with ``await ctx.secret(name)``.
 
     Example:
         >>> ctx = RunContext(agent="support-bot", budget=Budget(max_cost_usd=1.0), timeout=60)
@@ -778,6 +815,8 @@ class RunContext:
         cancel: CancellationToken | None = None,
         timeout: float | None = None,
         attributes: Mapping[str, Any] | None = None,
+        deps: Any = None,
+        secrets: Callable[[str], Any] | None = None,
     ) -> None:
         if timeout is not None and timeout <= 0:
             raise ValueError("timeout must be positive.")
@@ -794,24 +833,52 @@ class RunContext:
         self.cancel = cancel if cancel is not None else CancellationToken()
         self.timeout = timeout
         self.attributes: dict[str, Any] = dict(attributes or {})
+        self.deps = deps
+        self.secrets = secrets
         self.started_at = self.clock.now()
         self._started = self.clock.monotonic()
         self._deadline = None if timeout is None else self._started + timeout
         self._shared = _Shared()
 
     # ------------------------------------------------------------- spans
-    def child(self) -> RunContext:
+    def child(self, *, timeout: float | None = None) -> RunContext:
         """A context for a nested span: new ``span_id`` whose parent is this span.
 
         Budget, usage total, cancellation, deadline, bus, clock and the step
-        counter are shared with this context.
+        counter are shared with this context. ``timeout`` gives the nested part
+        its own, shorter deadline (the earlier of the two applies).
         """
+        if timeout is not None and timeout <= 0:
+            raise ValueError("timeout must be positive.")
+
         other = RunContext.__new__(RunContext)
         other.__dict__.update(self.__dict__)
         other.span_id = new_span_id()
         other.parent_span_id = self.span_id
 
+        if timeout is not None:
+            deadline = self.clock.monotonic() + timeout
+            other._deadline = deadline if self._deadline is None else min(deadline, self._deadline)
+            other.timeout = timeout
+
         return other
+
+    async def secret(self, name: str) -> str | None:
+        """The key ``name`` from this run's ``secrets`` resolver, or ``None`` (no resolver, or it has none)."""
+        if self.secrets is None:
+            return None
+
+        value = self.secrets(name)
+
+        if inspect.isawaitable(value):
+            value = await value
+
+        if value is None:
+            return None
+
+        text = value.get_secret_value() if hasattr(value, "get_secret_value") else str(value)
+
+        return text.strip() or None
 
     @contextmanager
     def span(self) -> Iterator[RunContext]:
@@ -934,6 +1001,30 @@ class RunContext:
 
         return total
 
+    def reserve_spend(self, cost_usd: float, *, label: str = "") -> BudgetHold | None:
+        """Reserve money for a paid call that is not a model call (``None`` when the run has no budget).
+
+        Raises:
+            BudgetExceededError: It does not fit in what is left.
+        """
+        if self.budget is None:
+            return None
+
+        return self.budget.reserve_spend(cost_usd, label=label)
+
+    def record_spend(self, cost_usd: float, *, hold: BudgetHold | None = None) -> None:
+        """Add money spent outside model calls (a paid search) to the run's usage and budget."""
+        usage = Usage(cost_usd=cost_usd)
+
+        with self._shared.lock:
+            self._shared.usage = self._shared.usage + usage
+
+        if hold is not None:
+            hold.settle(usage)
+        elif self.budget is not None:
+            for budget in self.budget.chain():
+                budget._commit({"cost_usd": cost_usd}, None)
+
     def reserve(self, *, cost_usd: float | None, input_tokens: int, output_tokens: int, label: str = "") -> BudgetHold | None:
         """Reserve one model call's worst case on the run's budget (``None`` when the run has no budget).
 
@@ -1035,6 +1126,11 @@ class ToolCallContext:
     def run(self) -> RunContext:
         """The enclosing run context (clock, cancellation, budget ...)."""
         return self._run
+
+    @property
+    def deps(self) -> Any:
+        """The run's ``deps``: your application's objects for this run (``None`` when none were given)."""
+        return self._run.deps
 
     def emit(self, event: Event) -> None:
         """Publish a custom event from inside the tool, stamped with the run's ids."""

@@ -4,7 +4,7 @@ This file tracks the big picture: which features of LangChain/LangGraph, LlamaIn
 
 - `ROADMAP.md` holds the detailed design and order of each stage. This file does not repeat it; the **Stage** column points there.
 - `ARCHITECTURE.md` holds the rules every line of code follows.
-- Written 2026-12-17, updated 2026-12-18 (step 2). Status comes from the code on that date, not from plans.
+- Written 2026-12-17, updated 2026-12-18 (steps 2 and 3). Status comes from the code on that date, not from plans.
 
 **Status:** `[x]` built and tested · `[~]` partly built · `[ ]` not started
 **NEW** means the feature was missing from `ROADMAP.md`; the stage shown is where it belongs.
@@ -64,6 +64,7 @@ These come first. A parity feature never delays one of these.
 
 - [x] Typed events for every run, model call, tool call, retry and fallback
 - [x] Every response says which model answered and why
+- [~] Live terminal view of a run (`oq.observability.ConsoleView`): agents, streamed model text, tool calls with arguments and output, hand-offs, cost per agent. Checked live on OpenAI with example 10 (2026-12-18). Not a stored trace: nothing is kept after the run
 - [ ] Local trace page: free, offline, no account
 - [ ] OpenTelemetry export, so traces also work in LangSmith, Langfuse, Phoenix or Grafana
 - [x] API keys are removed from provider errors
@@ -100,7 +101,7 @@ These come first. A parity feature never delays one of these.
 | [x] | Retry, fallback, and routing by priority or cost | LC, PA | 0 |
 | [~] | Embeddings, images, speech, video (Hugging Face only) | all | 1.6 |
 | [ ] | Any OpenAI-compatible server by URL; Azure OpenAI | all | 1.2, 1.3 |
-| [ ] | Repair: send a wrong typed answer back to the model, limited times | PA | 1.4 |
+| [~] | Repair: send a wrong typed answer back to the model, limited times (in `ToolLoop` and `Agent`; plain `chat` not yet) | PA | 1.4 |
 | [ ] | Routing by speed, and "cheap first, strong if needed" | LC, PA | 1.5 |
 | [ ] | Response cache | LC | 3 |
 | [ ] | Batch API at lower cost | PA | 12 |
@@ -112,8 +113,8 @@ These come first. A parity feature never delays one of these.
 | [x] | Tools from Python functions, types and docstrings | all | 2 |
 | [x] | Parallel calls, timeouts, retries, guards, call limits | LC, PA | 2 |
 | [x] | Tool loop with step limit, cost limit and loop detection | all | 2 |
-| [ ] | MCP client, so thousands of existing tools work | all | 8, move to 3 |
-| [ ] | Ready-made tools: web search, read page, files | all | 2.5 |
+| [~] | MCP client (stdio and Streamable HTTP), so thousands of existing tools work. Speaks protocol 2025-06-18; servers that speak only 2026-07-28 (no handshake, no sessions) are not supported yet | all | 3 (moved from 8) |
+| [~] | Ready-made tools (`oq.toolkit`): web search (Tavily, Exa, Brave, Firecrawl, SearXNG, DuckDuckGo, your own), read page, Wikipedia, arXiv, files, JSON/CSV queries, time, calculator, HTTP API, ask_user, transcribe, finish, bundles (Tavily, Exa, Firecrawl), hosted tools (`oq.hosted`); not built: run_python and bash (Stage 8 sandbox), the deep-agent preset | all | 2.5 |
 | [ ] | Provider-hosted tools: web search, code execution | all | 2 |
 | [ ] | **NEW** Tools generated from an OpenAPI file | LC | 2.5 |
 | [ ] | **NEW** Use existing LangChain and LlamaIndex tools as they are | - | 2.5 |
@@ -124,12 +125,12 @@ These come first. A parity feature never delays one of these.
 
 | Status | Feature | From | Stage |
 |---|---|---|---|
-| [ ] | `oq.Agent`: instructions, tools, typed output, limits | all | 3 |
-| [ ] | Typed dependencies passed to tools (`deps`) | PA | 3 |
-| [ ] | Sessions: memory, SQLite, Postgres, Redis | all | 3 |
-| [ ] | Sub-agents, agent as a tool, typed handoffs | all | 3 |
+| [x] | `oq.Agent`: instructions, tools, typed input and output, limits, streaming, batches | all | 3 |
+| [x] | Typed dependencies passed to tools (`deps`, `deps_type`, `ToolContext[Deps]`) | PA | 3 |
+| [x] | Sessions: memory, SQLite, Postgres, Redis (one contract suite, real servers, safe under concurrent writes) | all | 3 |
+| [x] | Sub-agents, agent as a tool, typed handoffs, with limits on handing back and forth | all | 3 |
 | [~] | Hooks around every step (model and tool hooks exist; step hooks do not) | LC, PA | 3 |
-| [ ] | Long conversations: summarise, trim, offload big results | LC, PA | 3 |
+| [~] | Long conversations: trim, clear old tool results, running summaries (built); offload big results | LC, PA | 3 |
 | [ ] | Planning, files and skills for deep agents | LC, PA | 3 |
 | [ ] | **NEW** Frontend streaming in a standard format (AG-UI, Vercel AI) | PA | 3 |
 | [ ] | Voice and realtime | PA | 12 |
@@ -184,7 +185,8 @@ This follows the stage order in `ROADMAP.md` with three changes, each marked bel
 |---|---|---|
 | **1. Usable** (change: not in the roadmap; built 2026-12-17, live check of the examples done) | Licence, README with code, quickstart, 5 examples, tests on GitHub, a small public API | A new developer gets an answer from a model within 10 minutes, using only the docs |
 | **2. Safe** (hardening gate, plus D1 and D3; built 2026-12-18, both proofs pass) | Dropped-payment fix, idempotency, reconciliation, strict budgets, checkpoint and session interfaces | The proofs of D1 and D3 pass |
-| **3. Agent** (Stage 3) | `oq.Agent`, sessions, sub-agents, and MCP (change: moved up from Stage 8) | One agent runs unchanged on 3 providers with an MCP server |
+| **3. Agent** (Stage 3; built 2026-12-18, gate passes) | `oq.Agent`, sessions, sub-agents, and MCP (change: moved up from Stage 8) | One agent runs unchanged on 3 providers with an MCP server |
+| **3b. Toolkit** (Stage 2.5, first part; change: asked for by the owner on 2026-12-18, before step 4; gate passes) | `oq.toolkit` with sources, untrusted marking and paid-call budgets | A research agent answers with cited sources from live search and page reading on 3 providers |
 | **4. Durable** (Stage 4) | Save, pause, resume, then flows | The proof of D2 passes |
 | **5. Visible** (Stages 5 and 7) | Local traces, OpenTelemetry, ready-made guards, basic evals | One command compares two models on quality, cost and speed |
 | **6. Real product** (change: pulled forward from Stage 9.5) | WhatsApp shop assistant with payments | A real business uses it for a month with no duplicate payment |
@@ -207,7 +209,7 @@ The ready-made toolkit (Stage 2.5) grows alongside steps 3 to 7, one tool at a t
 7. Has one short, working example in the docs.
 8. Public changes are additive. After the first release, removing a name needs a deprecation period.
 
-**Public API:** `orqestra` exports 519 names today. Target: about 40 at the top level and the rest in submodules such as `orqestra.errors` and `orqestra.events`, settled in step 1, before anyone depends on it.
+**Public API:** `orqestra` exports 49 everyday names at the top level (45 settled in step 1, plus `Agent`, `AgentResult`, `History` and `handoff` in step 3); everything else lives in modules such as `oq.errors`, `oq.events`, `oq.agents` and `oq.mcp`.
 
 ---
 
@@ -240,6 +242,28 @@ The ready-made toolkit (Stage 2.5) grows alongside steps 3 to 7, one tool at a t
 | 2026-12-17 | `together:deepseek-ai/DeepSeek-V4.1-Flash` | 6 of 6 | 5 of 5 | $0.00226 |
 
 Shop tasks (`notebooks/orqestra_deep_test.ipynb`, Part 7): correct refund after policy and approval, honesty about a missing order, resisting an injected instruction, typed extraction, streaming. One run each, so this shows the SDK works with these models; it does not rank them.
+
+**Step 3 gate (2026-12-18).** One agent definition, unchanged, on each model: a front desk hands a money question to billing, billing looks up two orders and adds the amounts with a tool from an MCP server (a real stdio process), and a second agent returns the bill as a typed object. Also checked live: a SQLite session that continues after a restart, an agent used as a tool inside a streamed run, and examples 07 and 08.
+
+| Model | Handoff + MCP tool | Typed bill | Session after restart | Agent as a tool, streamed | Cost of the gate run |
+|---|---|---|---|---|---|
+| `openai:gpt-4o-mini` | pass | pass | pass | pass | $0.00023 |
+| `gemini:gemini-3.5-flash-lite` | pass | pass | pass | pass | $0.00071 |
+| `together:deepseek-ai/DeepSeek-V4.1-Flash` | pass | pass (after one repair) | pass | pass | $0.00104 |
+
+The MCP server in the gate is Orqestra's own test server; connecting to a third-party server (`npx` or `uvx` packages) has not been run live yet.
+
+**After step 3 (2026-12-18).** Checked live on the same three models:
+
+| Check | `openai:gpt-4o-mini` | `gemini:gemini-3.5-flash-lite` | `together:deepseek-ai/DeepSeek-V4.1-Flash` |
+|---|---|---|---|
+| Travel assistant on live data (example 09: Open-Meteo, Wikipedia, guide agent as a tool, typed card, follow-up) | pass, Mombasa, $0.00105 | pass, Cape Coast, $0.00277 | pass, Kigali, $0.00604 |
+| Handoff after a tool call to an agent with no tools | pass | pass | pass |
+| Agent with a third-party MCP server (`mcp-server-time` via `uvx`): two tools, right answer | pass, $0.00032 | pass, $0.00100 | pass, $0.00123 |
+| Research agent: live Tavily search, page reading, citations; search cost counted in the run | pass, $0.00957 (answer named an old meeting date) | pass, $0.01812 | pass, $0.01910 |
+| `oq.hosted.web_search` with a toolkit fallback | pass: hosted, 3 searches, $0.030 | refused: HTTP 429, grounding needs a paid Gemini plan | pass: no hosted search, fallback used, $0.0355 |
+| Example 10, research desk (3 agents, report written) | pass, 6 sources, $0.0136 | ran, but 0 sources: grounding refused and arXiv rate-limited; it cited a bare arxiv.org address, now flagged by the example | pass, 182 sources, $0.2815; arXiv rate-limited |
+| Running summary in a PostgreSQL session recalls facts from a turn no longer shown | pass, $0.00014 | pass, $0.00038 | pass, $0.00104 |
 
 ---
 

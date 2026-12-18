@@ -25,7 +25,7 @@ Each is a protocol in `core/protocols.py` with an in-memory default and a Redis 
   Keys come from `ids.idempotency_key`, or the tool's own `idempotency_key=` business key
 - [~] **Checkpointer**: save run state after every step, keyed by `thread_id` (Stage 4); built on the `EventStore` journal. *2026-12-18:* protocol (`put`, `get`, `history`, `delete`) and an in-memory version; SQLite and Postgres come with Stage 4
 - [~] **Session** (conversation history, kept separate from run state): `get`, `add`, `clear` by session id (*2026-12-18:* `SessionStore` protocol as `load`, `append` with a version check that raises `SessionConflictError`, `clear`; in-memory version); full record stored, trimming only shapes what the model sees;
-  concurrency-safe write (version check or lock); idempotent saves; session ids namespaced per tenant (open: idempotent saves, tenant namespaces, SQLite)
+  concurrency-safe write (version check or lock); idempotent saves; session ids namespaced per tenant (*2026-12-18, step 3:* SQLite, PostgreSQL and Redis versions, one contract suite against real servers; one run at a time per session in a process, and a clash between processes adds the later turn after the earlier one. Open: idempotent saves, tenant namespaces)
 - [ ] **ApprovalStore** (pending requests and decisions, kept apart from the run state): `create`, `get`, `list_pending`, `decide` as compare-and-set, `expire_due`; exact arguments and their hash stored encrypted; there is no protocol yet (today the `ApprovalHandler` is an in-process `await`)
 - [ ] **Secrets resolver** on the run context (per-user keys for tools, delegated auth); keys never reach the model or a trace
 - [ ] **ConcurrencyLimiter / RateLimiter** for model calls (today only `ToolExecutor` limits parallelism)
@@ -71,8 +71,8 @@ Using the existing mock transport:
 
 Written when the feature they test lands (each is a test, not a promise that the feature exists today):
 
-- [ ] Two simultaneous writes to one session; trimming never separates a tool call from its result; a backend failure in the middle of a session write
-- [ ] Return handoffs: triage to specialist to triage works; repeated ping-pong beyond the repeat limit is stopped; the next message in a session starts at the configured agent (`entry` or `last`)
+- [~] Two simultaneous writes to one session; trimming never separates a tool call from its result; a backend failure in the middle of a session write (*2026-12-18:* the first two are tested; the backend failure is open)
+- [~] Return handoffs (*2026-12-18:* the first two are tested; the next message starts at the entry agent, `last` is open): triage to specialist to triage works; repeated ping-pong beyond the repeat limit is stopped; the next message in a session starts at the configured agent (`entry` or `last`)
 - [ ] Caller identity: frozen after the run starts; a tool or the model cannot change it; the same value is visible to every agent in a handoff chain; tenant filters, session ids and per-user budgets take it from the context; a prompt claiming a role changes nothing
 - [ ] State changes: each `deps` change produces a `StateUpdated` event; an invalid assignment is refused; parallel tools writing the same field in one step are applied in call order and flagged; a replay reproduces the same state history
 - [ ] Run state (`deps`): shared by every agent and tool in a chain; never present in the model's messages; saved at each checkpoint and restored on resume; redacted in events and traces; two concurrent runs never share one object

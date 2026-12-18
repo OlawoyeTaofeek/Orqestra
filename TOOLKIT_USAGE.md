@@ -2,7 +2,7 @@
 
 **Document set**: `ROADMAP.md` (what and when) · `TOOLKIT_USAGE.md` · `HARNESS_USAGE.md` · `TRACING_USAGE.md` (use) · `TRACING_REFERENCE.md` (structures, arguments, store, wire format) · `CLOUD_ARCHITECTURE.md` · `FRAMEWORK_INTEGRATIONS.md` (other frameworks, later) · `HARDENING.md`. Where files disagree, `ROADMAP.md` wins and the other gets fixed. Africa adoption rules: `ROADMAP.md` section "Built for Africa, usable worldwide".
 
-**Status: design target. None of `oq.toolkit`, `oq.hosted`, `oq.Agent`, `oq.Sandbox`, `oq.knowledge` or `oq.rag` exists yet.**
+**Status (2026-12-18): `oq.Agent` and the first part of `oq.toolkit` exist (see `docs/guides/toolkit.md`); `oq.hosted`, the service bundles, `oq.Sandbox`, `oq.knowledge` and `oq.rag` do not.** Where this file and the code differ, the guide describes what exists.
 This file shows the code as it should work when Stage 2.5 and Stage 3 are done. Names marked with (?) are guesses to confirm before building.
 What does exist today: `oq.LLM`, `@oq.tool`, `oq.ToolExecutor`, `oq.RunContext`, `oq.Budget`, `oq.BudgetExceededError`.
 The matching plan is in `ROADMAP.md` (Stage 2.5 for the toolkit, Stage 3 for agents and handoffs, Stage 6 for RAG).

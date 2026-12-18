@@ -1,4 +1,4 @@
-"""SQLite stores: one budget and one idempotency record shared by every worker on a machine.
+"""SQLite stores: one budget, one idempotency record and one set of conversations shared by every worker on a machine.
 
 Use them when several processes (web workers, queue consumers, cron jobs) must
 respect the same budget or must never repeat the same payment. Every
@@ -15,22 +15,24 @@ For workers on several machines, use a networked store with the same protocol
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-from orqestra.core.errors import StorageConnectionError, StorageError
+from orqestra.core.errors import SessionConflictError, StorageConnectionError, StorageError
 from orqestra.core.ids import new_id
-from orqestra.core.protocols import IdempotencyRecord
+from orqestra.core.messages import Message, message_to_dict, messages_from_dicts
+from orqestra.core.protocols import IdempotencyRecord, SessionRecord
 from orqestra.core.stores import budget_fits
 
-__all__ = ["SQLiteBudgetStore", "SQLiteIdempotencyStore"]
+__all__ = ["SQLiteBudgetStore", "SQLiteIdempotencyStore", "SQLiteSessionStore"]
 
 
 class _Database:
@@ -331,3 +333,104 @@ class SQLiteIdempotencyStore:
 
     def __repr__(self) -> str:
         return f"SQLiteIdempotencyStore({self.path!r})"
+
+
+# ============================================================================
+# SESSIONS
+# ============================================================================
+
+_SESSION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_messages (
+    session_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    message TEXT NOT NULL,
+    PRIMARY KEY (session_id, position)
+);
+"""
+
+
+class SQLiteSessionStore:
+    """A ``SessionStore`` in a SQLite file: conversations that survive a restart, shared by every process on a machine.
+
+    Every message is kept, one row each, in order. A write states the version it read; if another process wrote in
+    between, ``SessionConflictError`` is raised (an ``Agent`` then adds its turn after the other one).
+
+    >>> agent = oq.Agent(model, session_store=oq.stores.SQLiteSessionStore("chats.db"))
+    >>> agent.run("Hello", session="customer-42")
+
+    Args:
+        path: The database file (created if missing). Can be the same file as the other SQLite stores.
+        timeout: Seconds to wait for another process's write before failing.
+    """
+
+    def __init__(self, path: str | os.PathLike[str], *, timeout: float = 30.0) -> None:
+        self._db = _Database(path, timeout=timeout, schema=_SESSION_SCHEMA)
+
+    @property
+    def path(self) -> str:
+        return self._db.path
+
+    async def load(self, session_id: str) -> SessionRecord:
+        return await asyncio.to_thread(self._load, session_id)
+
+    def _load(self, session_id: str) -> SessionRecord:
+        head = self._db.read("SELECT version, updated_at FROM sessions WHERE session_id = ?", (session_id,))
+
+        if not head:
+            return SessionRecord(session_id=session_id)
+
+        rows = self._db.read("SELECT message FROM session_messages WHERE session_id = ? ORDER BY position", (session_id,))
+        messages = messages_from_dicts([json.loads(row[0]) for row in rows])
+
+        return SessionRecord(session_id=session_id, messages=messages, version=head[0][0], updated_at=datetime.fromisoformat(head[0][1]))
+
+    async def append(self, session_id: str, messages: Sequence[Message], *, expected_version: int) -> SessionRecord:
+        return await asyncio.to_thread(self._append, session_id, list(messages), expected_version)
+
+    def _append(self, session_id: str, messages: list[Message], expected_version: int) -> SessionRecord:
+        now = datetime.now(UTC)
+        encoded = [json.dumps(message_to_dict(m), ensure_ascii=False) for m in messages]
+
+        with self._db.transaction("append") as db:
+            row = db.execute("SELECT version FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+            version = row[0] if row is not None else 0
+
+            if version != expected_version:
+                raise SessionConflictError(session_id=session_id, expected=expected_version, actual=version, backend="sqlite")
+
+            start = db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM session_messages WHERE session_id = ?", (session_id,)).fetchone()[0]
+            db.executemany(
+                "INSERT INTO session_messages (session_id, position, message) VALUES (?, ?, ?)",
+                [(session_id, start + offset, text) for offset, text in enumerate(encoded)],
+            )
+            db.execute(
+                "INSERT INTO sessions (session_id, version, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT (session_id) DO UPDATE SET version = excluded.version, updated_at = excluded.updated_at",
+                (session_id, version + 1, now.isoformat()),
+            )
+
+        return self._load(session_id)
+
+    async def clear(self, session_id: str) -> None:
+        await asyncio.to_thread(self._clear, session_id)
+
+    def _clear(self, session_id: str) -> None:
+        with self._db.transaction("clear") as db:
+            db.execute("DELETE FROM session_messages WHERE session_id = ?", (session_id,))
+            db.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+
+    def session_ids(self) -> list[str]:
+        """Every stored conversation, most recently changed first."""
+        return [row[0] for row in self._db.read("SELECT session_id FROM sessions ORDER BY updated_at DESC")]
+
+    def close(self) -> None:
+        """Close this process's connections (they reopen if the store is used again)."""
+        self._db.close()
+
+    def __repr__(self) -> str:
+        return f"SQLiteSessionStore({self.path!r})"

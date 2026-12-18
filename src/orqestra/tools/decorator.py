@@ -108,6 +108,8 @@ class ToolPolicy:
         parallel_safe: May run at the same time as other tool calls in one step.
         max_result_chars: Longest result sent back to the model (``None``: the executor's default).
         tags: Free-form labels for filtering and permissions.
+        ends_run: A successful call ends the run: its result is the answer and the model is not asked again (a
+            ``final_answer`` tool, or a handoff to another agent).
     """
 
     timeout: float | None = None
@@ -122,6 +124,7 @@ class ToolPolicy:
     check: CheckFunction | None = None
     undo: UndoFunction | None = None
     idempotency_key: KeyFunction | None = None
+    ends_run: bool = False
 
     def __post_init__(self) -> None:
         for option in ("check", "undo", "idempotency_key"):
@@ -337,6 +340,7 @@ def _build(
     check: CheckFunction | None,
     undo: UndoFunction | None,
     idempotency_key: KeyFunction | None,
+    ends_run: bool,
 ) -> FunctionTool[P, R]:
     if isinstance(fn, FunctionTool):
         raise ToolDefinitionError(f"'{fn.name}' is already a tool. Use .with_policy(...) to change its policy.")
@@ -355,6 +359,7 @@ def _build(
         check=check,
         undo=undo,
         idempotency_key=idempotency_key,
+        ends_run=ends_run,
     )
 
     return FunctionTool(fn, schema, policy, run_sync_in_thread=run_sync_in_thread)
@@ -384,6 +389,7 @@ def tool(
     check: CheckFunction | None = ...,
     undo: UndoFunction | None = ...,
     idempotency_key: KeyFunction | None = ...,
+    ends_run: bool = ...,
 ) -> Callable[[Callable[P, R]], FunctionTool[P, R]]: ...
 
 
@@ -409,6 +415,7 @@ def tool(
     check: CheckFunction | None = ...,
     undo: UndoFunction | None = ...,
     idempotency_key: KeyFunction | None = ...,
+    ends_run: bool = ...,
 ) -> FunctionTool[P, R]: ...
 
 
@@ -433,6 +440,7 @@ def tool(
     check: CheckFunction | None = None,
     undo: UndoFunction | None = None,
     idempotency_key: KeyFunction | None = None,
+    ends_run: bool = False,
 ) -> Any:
     """Declare a tool. Use bare (``@tool``) or with options (``@tool(timeout=10)``).
 
@@ -458,6 +466,7 @@ def tool(
         undo: With ``side_effects``: a function that reverses one completed call (a refund).
         idempotency_key: With ``side_effects``: a function of the arguments giving a business key
             (``lambda a: f"refund:{a['order_id']}"``), so the action happens once across all runs.
+        ends_run: A successful call ends the run: its result is the answer, and the model is not asked again.
 
     Raises:
         ToolDefinitionError: The function cannot be a tool (see ``orqestra.tools.schema``),
@@ -481,6 +490,7 @@ def tool(
         "check": check,
         "undo": undo,
         "idempotency_key": idempotency_key,
+        "ends_run": ends_run,
     }
 
     if fn is not None:

@@ -10,9 +10,16 @@ from orqestra.core.stores import (
     InMemorySessionStore,
     budget_fits,
 )
+from orqestra.storage.postgres import (
+    PostgresSessionStore,
+)
+from orqestra.storage.redis import (
+    RedisSessionStore,
+)
 from orqestra.storage.sqlite import (
     SQLiteBudgetStore,
     SQLiteIdempotencyStore,
+    SQLiteSessionStore,
 )
 
 __all__ = [
@@ -20,7 +27,10 @@ __all__ = [
     "InMemoryCheckpointer",
     "InMemoryIdempotencyStore",
     "InMemorySessionStore",
+    "PostgresSessionStore",
+    "RedisSessionStore",
     "SQLiteBudgetStore",
     "SQLiteIdempotencyStore",
+    "SQLiteSessionStore",
     "budget_fits",
 ]

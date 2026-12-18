@@ -56,11 +56,24 @@ __all__ = [
     "PriceTier",
     "PriceUnit",
     "UnitPrice",
+    "HOSTED_TOOL_PRICES",
     "apply_cost",
     "price_for",
     "price_from_entry",
     "require_price",
+    "with_hosted_calls",
 ]
+
+#: US dollars per call of a provider-hosted tool, added to the token cost of the response that used it.
+#: Checked 2026-12-18: OpenAI web search $10 / 1k calls (https://developers.openai.com/api/docs/pricing); Anthropic
+#: web search $10 / 1k searches (https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool);
+#: Gemini 3 grounding $14 / 1k search queries after 5,000 free a month (https://ai.google.dev/gemini-api/docs/pricing;
+#: the free allowance is not counted here, so the figure is an upper bound).
+HOSTED_TOOL_PRICES: dict[tuple[str, str], float] = {
+    ("openai", "web_search"): 0.010,
+    ("anthropic", "web_search"): 0.010,
+    ("gemini", "web_search"): 0.014,
+}
 
 _MILLION = Decimal(1_000_000)
 
@@ -286,5 +299,28 @@ def apply_cost(usage: Usage, price: Price | None, *, overwrite: bool = False) ->
 
     cost = price.cost(usage)
 
-    return usage if cost is None else usage.with_cost(cost)
+    if cost is None:
+        return usage
+
+    hosted = usage.provider_data.get("hosted_tool_cost_usd")
+
+    return usage.with_cost(cost + float(hosted) if isinstance(hosted, (int, float)) else cost)
+
+
+def with_hosted_calls(usage: Usage, provider: str, tool: str, calls: int) -> Usage:
+    """``usage`` noting ``calls`` uses of a hosted tool (``provider_data["hosted_tool_calls"]``) and, when its price is
+    known, their cost (``provider_data["hosted_tool_cost_usd"]``, added to ``cost_usd`` by ``apply_cost``)."""
+    if calls <= 0:
+        return usage
+
+    data = dict(usage.provider_data)
+    counts = dict(data.get("hosted_tool_calls") or {})
+    counts[tool] = counts.get(tool, 0) + calls
+    data["hosted_tool_calls"] = counts
+    price = HOSTED_TOOL_PRICES.get((provider, tool))
+
+    if price is not None:
+        data["hosted_tool_cost_usd"] = float(data.get("hosted_tool_cost_usd") or 0.0) + calls * price
+
+    return usage.evolve(provider_data=data)
 

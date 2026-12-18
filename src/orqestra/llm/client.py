@@ -34,7 +34,7 @@ import inspect
 import logging
 import random
 import re
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence, Sized
 from types import TracebackType
 from typing import Any, Self
 
@@ -54,10 +54,13 @@ from orqestra.core.events import (
     LLMRequestFailed,
     LLMRequestStarted,
     LLMRouted,
+    LLMTextDelta,
+    ReasoningDelta,
     StreamAccumulator,
     StreamEvent,
     StreamRaw,
     StreamStart,
+    TextDelta,
     UsageEvent,
 )
 from orqestra.core.hooks import HookManager
@@ -584,7 +587,12 @@ class LLM:
         if request.response_format.type == "text" and (problem := _no_answer(request, response)):
             logger.warning(problem)
 
-        response = self._parse(request, response, model_cls)
+        try:
+            response = self._parse(request, response, model_cls)
+        except StructuredOutputError as exc:
+            exc.response = response  # already paid for: a caller that asks again can keep it in the record
+
+            raise
 
         if self.hooks is not None:
             response = await self.hooks.llm_after(request, response, ctx)
@@ -732,16 +740,23 @@ class LLM:
                 opening, rest = outcome.value
                 opened = ctx.clock.monotonic()
                 accumulator = StreamAccumulator()
+                live = ctx.bus.asks_for("llm.text.delta")  # a live view is watching: pass the text on as it comes
 
                 try:
                     for event in opening:
                         accumulator.add(event)
+
+                        if live:
+                            _show_live(ctx, request.request_id, event)
 
                         yield event
 
                     async for event in rest:
                         ctx.check()
                         accumulator.add(event)
+
+                        if live:
+                            _show_live(ctx, request.request_id, event)
 
                         yield event
                 except Exception as exc:
@@ -805,7 +820,8 @@ class LLM:
                 done.setdefault(name, error)
                 continue
 
-            refresh = getattr(provider, "refresh_prices", None)
+            # Only some providers publish prices; the others have no such method.
+            refresh: Callable[[], Awaitable[Sized]] | None = getattr(provider, "refresh_prices", None)
 
             if not callable(refresh) or id(provider) in seen:
                 continue
@@ -860,6 +876,14 @@ class LLM:
 # ============================================================================
 # HELPERS
 # ============================================================================
+
+
+def _show_live(ctx: RunContext, request_id: str, event: Any) -> None:
+    """Pass streamed text to live views (``LLMTextDelta``); other stream events are not repeated on the bus."""
+    if isinstance(event, TextDelta) and event.text:
+        ctx.emit(LLMTextDelta(request_id=request_id, text=event.text))
+    elif isinstance(event, ReasoningDelta) and event.text:
+        ctx.emit(LLMTextDelta(request_id=request_id, text=event.text, reasoning=True))
 
 
 async def _open_stream(

@@ -22,7 +22,7 @@ __all__ = ["StandaloneToolContext"]
 class StandaloneToolContext:
     """Satisfies the ``ToolContext`` protocol without a run."""
 
-    __slots__ = ("attempt", "call_id", "idempotency_key", "run_id")
+    __slots__ = ("attempt", "call_id", "deps", "idempotency_key", "run_id")
 
     def __init__(
         self,
@@ -31,7 +31,9 @@ class StandaloneToolContext:
         *,
         run_id: str | None = None,
         attempt: int = 1,
+        deps: Any = None,
     ) -> None:
+        self.deps = deps
         self.run_id = run_id
         self.call_id = new_call_id()
         self.attempt = attempt

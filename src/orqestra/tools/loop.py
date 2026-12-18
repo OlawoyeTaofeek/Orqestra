@@ -27,6 +27,7 @@ calls the model was still asking for are **not** run: nobody would read their re
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -40,6 +41,7 @@ from orqestra.core.errors import (
     LoopDetectedError,
     MaxIterationsExceededError,
     OperationCancelledError,
+    StructuredOutputError,
 )
 from orqestra.core.events import (
     ErrorInfo,
@@ -55,9 +57,9 @@ from orqestra.core.events import (
     preview,
 )
 from orqestra.core.hooks import HookManager, _input_text
-from orqestra.core.messages import Message, PromptInput, coerce_messages
+from orqestra.core.messages import Message, PromptInput, coerce_messages, user
 from orqestra.core.protocols import ApprovalHandler, IdempotencyStore, ToolRegistry
-from orqestra.core.types import ChatRequest, ChatResponse, ToolChoice
+from orqestra.core.types import ChatRequest, ChatResponse, ToolChoice, ToolSpec
 from orqestra.core.usage import Usage
 from orqestra.llm.client import LLM
 from orqestra.llm.streaming import run_sync
@@ -76,8 +78,9 @@ __all__ = [
     "run_tools",
 ]
 
-StopReason = Literal["final", "max_steps", "repeated_calls", "budget"]
-"""Why a ``ToolLoop`` ended: the model answered (``final``), or which limit stopped it."""
+StopReason = Literal["final", "tool", "max_steps", "repeated_calls", "budget"]
+"""Why a ``ToolLoop`` ended: the model answered (``final``), a tool declared ``ends_run`` succeeded (``tool``), or
+which limit stopped it."""
 
 ToolsLike = Toolbox | ToolRegistry | Iterable[Any]
 
@@ -164,7 +167,8 @@ class ToolLoopResult:
     Attributes:
         messages: The whole conversation (your messages, the model's, the tool results). Always valid to send again.
         steps: Every round, in order.
-        stop_reason: ``final`` when the model answered, else the limit that stopped the run.
+        stop_reason: ``final`` when the model answered, ``tool`` when an ``ends_run`` tool ended it, else the limit
+            that stopped the run.
         run_id: The run these steps belong to (the id on every event).
     """
 
@@ -190,8 +194,16 @@ class ToolLoopResult:
 
     @property
     def finished(self) -> bool:
-        """Whether the model gave its answer (no limit stopped it)."""
-        return self.stop_reason == "final"
+        """Whether the run ended normally: the model answered, or an ``ends_run`` tool gave the answer."""
+        return self.stop_reason in ("final", "tool")
+
+    @property
+    def ended_by(self) -> ToolExecution | None:
+        """The ``ends_run`` tool call that ended the run (``stop_reason == "tool"``), else ``None``."""
+        if self.stop_reason != "tool" or not self.steps:
+            return None
+
+        return next((e for e in self.steps[-1].executions if e.ends_run), None)
 
     @property
     def executions(self) -> list[ToolExecution]:
@@ -333,6 +345,7 @@ class _State:
         self.last_calls: tuple[str, ...] = ()
         self.last_results: tuple[str, ...] = ()
         self.repeats = 0
+        self.output_retries = 0
 
     def seen(self, calls: tuple[str, ...], executions: Sequence[ToolExecution]) -> None:
         """Count rounds in a row that made the same calls and got the same results."""
@@ -361,6 +374,8 @@ class ToolLoop:
             *while* tools are running always raises.
         guards, approvals: Permission rules and the human decision for tool calls, as in ``ToolExecutor``.
         idempotency: Where side-effecting tool calls are claimed and remembered, as in ``ToolExecutor``.
+        output_retries: With ``response_format``: how many times a final answer that does not fit the format is shown
+            back to the model with the problem, so it can answer again (each try is a step). ``0``: raise at once.
         undo_on_failure: When a run fails, reverse the side effects it completed (newest first) with each tool's
             ``undo`` function before the error is raised. If an undo fails, ``CompensationError`` is raised instead,
             naming what still needs a person.
@@ -385,6 +400,8 @@ class ToolLoop:
         approvals: ApprovalHandler | None = None,
         idempotency: IdempotencyStore | None = None,
         undo_on_failure: bool = False,
+        output_retries: int = 1,
+        hosted: Sequence[ToolSpec] = (),
     ) -> None:
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1.")
@@ -398,7 +415,11 @@ class ToolLoop:
         if on_limit not in ("raise", "return"):
             raise ValueError("on_limit must be 'raise' or 'return'.")
 
+        if output_retries < 0:
+            raise ValueError("output_retries cannot be negative.")
+
         guards = list(guards)
+        self.output_retries = output_retries
 
         if isinstance(tools, ToolExecutor):
             if guards or approvals is not None or idempotency is not None:
@@ -411,6 +432,7 @@ class ToolLoop:
         self.undo_on_failure = undo_on_failure
 
         self.llm = llm
+        self.hosted = list(hosted)  # declared to the model, run by its provider (oq.hosted)
         self.system = system
         self.max_steps = max_steps
         self.max_cost_usd = max_cost_usd
@@ -535,7 +557,7 @@ class ToolLoop:
     async def _rounds(
         self, ctx: RunContext, state: _State, options: dict[str, Any], *, streaming: bool
     ) -> AsyncGenerator[ToolLoopItem, None]:
-        specs = self.executor.specs()
+        specs = [*self.executor.specs(), *self.hosted]
 
         for number in range(1, self.max_steps + 1):
             if number > 1:
@@ -575,6 +597,17 @@ class ToolLoop:
                         return
 
                     raise
+                except StructuredOutputError as exc:
+                    # the answer does not fit the format: show the model the problem and let it answer again
+                    if exc.response is None or state.output_retries >= self.output_retries or number >= self.max_steps:
+                        raise
+
+                    state.output_retries += 1
+                    state.messages.append(exc.response.message)
+                    state.messages.append(user(_format_problem(exc, options.get("response_format"))))
+                    state.steps.append(ToolLoopStep(number, exc.response, ()))
+                    ctx.emit(StepCompleted(step_type="llm", name="tool_loop", duration_ms=_since(ctx, began)))
+                    continue
 
                 self._require_price(ctx, response)
                 state.messages.append(response.message)
@@ -587,6 +620,9 @@ class ToolLoop:
                     executions = await self.executor.execute_many(calls, ctx)
                     state.messages.extend(execution.message for execution in executions)
                     state.seen(signature, executions)
+
+                    if any(execution.ends_run for execution in executions):
+                        reason = "tool"
             except Exception as exc:
                 ctx.emit(StepFailed(step_type="llm", name="tool_loop", error=ErrorInfo.from_exception(exc), duration_ms=_since(ctx, began)))
 
@@ -599,7 +635,7 @@ class ToolLoop:
                 yield execution
 
             if reason is not None:
-                self._stop(ctx, state, reason, calls)
+                self._stop(ctx, state, reason, () if reason == "tool" else calls)  # an ends_run step ran its calls
                 return
 
     # ================================================================ limits
@@ -643,7 +679,7 @@ class ToolLoop:
 
     def _stop(self, ctx: RunContext, state: _State, reason: StopReason, pending: Sequence[ToolCall]) -> None:
         """End the run: store the result, or raise when a limit was reached and ``on_limit="raise"``."""
-        if reason != "final" and self.on_limit == "raise":
+        if reason not in ("final", "tool") and self.on_limit == "raise":
             if reason == "budget" and ctx.budget is not None:
                 ctx.budget.check()  # raises BudgetExceededError, naming the limit
 
@@ -652,7 +688,7 @@ class ToolLoop:
 
             raise MaxIterationsExceededError(max_iterations=self.max_steps)
 
-        if reason != "final":  # answer the calls that will not run, so the history stays valid to send again
+        if pending:  # answer the calls that will not run, so the history stays valid to send again
             for call in pending:
                 note = ToolResult.error(call.id, f"Not run: the run stopped at its limit ({reason}).")
                 state.messages.append(note.to_message(name=call.name))
@@ -661,6 +697,23 @@ class ToolLoop:
 
     def __repr__(self) -> str:
         return f"ToolLoop({self.llm!r}, tools={self.executor.tools.names()}, max_steps={self.max_steps})"
+
+
+def _format_problem(error: StructuredOutputError, target: Any) -> str:
+    """What the model is told when its answer does not fit: the problem, and the JSON schema it must follow."""
+    problem = str(error).strip()[:600]
+    text = f"Your last answer does not fit the required format ({problem}). Reply again with only the answer in that format, nothing else."
+
+    try:
+        from orqestra.core.typed_output import is_structured_type, structured_schema
+
+        if target is not None and is_structured_type(target):
+            schema = json.dumps(structured_schema(target), ensure_ascii=False)
+            text += f" It must be JSON matching this schema: {schema[:3000]}"
+    except Exception:  # noqa: BLE001, S110 - the schema is a hint; the problem alone is still useful
+        pass
+
+    return text
 
 
 def _since(ctx: RunContext, began: float) -> float:

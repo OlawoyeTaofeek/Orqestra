@@ -19,6 +19,7 @@ from orqestra.llm.listing import (
     ProviderOffer,
 )
 from orqestra.llm.pricing import (
+    HOSTED_TOOL_PRICES,
     Price,
     PriceTier,
     PriceUnit,
@@ -27,9 +28,11 @@ from orqestra.llm.pricing import (
     price_for,
     price_from_entry,
     require_price,
+    with_hosted_calls,
 )
 
 __all__ = [
+    "HOSTED_TOOL_PRICES",
     "ModelCatalog",
     "ModelInfo",
     "ModelKind",
@@ -49,4 +52,5 @@ __all__ = [
     "register_catalog",
     "require_price",
     "unregister_catalog",
+    "with_hosted_calls",
 ]

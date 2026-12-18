@@ -50,6 +50,7 @@ from orqestra.core.messages import (
 from orqestra.core.types import ChatRequest, ChatResponse, FinishReason
 from orqestra.core.usage import Usage
 from orqestra.llm.providers.gemini import config
+from orqestra.llm.pricing import with_hosted_calls
 
 __all__ = [
     "build_request",
@@ -69,6 +70,8 @@ _PASSTHROUGH_KEYS = (
     "toolCall",
     "toolResponse",
 )
+
+_HOSTED = {"web_search": "google_search", "code_execution": "code_execution"}  # generateContent tool fields
 
 _FINISH: dict[str, FinishReason] = {
     "STOP": "stop",
@@ -391,8 +394,18 @@ def _apply_tools(
         )
 
     declarations: list[dict[str, Any]] = []
+    hosted: list[dict[str, Any]] = []
 
     for tool in request.tools:
+        if tool.type == "builtin" and "hosted" in tool.provider_data:
+            kind = tool.provider_data["hosted"]
+
+            if kind not in _HOSTED:
+                raise UnsupportedFeatureError(f"Gemini has no hosted {kind}.", features=[f"hosted_{kind}"], provider=name, model=model)
+
+            hosted.append({_HOSTED[kind]: {}})
+            continue
+
         declaration: dict[str, Any] = {
             "name": tool.name,
             "description": tool.description,
@@ -403,7 +416,7 @@ def _apply_tools(
 
         declarations.append(declaration)
 
-    body["tools"] = [{"functionDeclarations": declarations}]
+    body["tools"] = ([{"functionDeclarations": declarations}] if declarations else []) + hosted
     choice = request.tool_choice
     mode: dict[str, Any] | None = None
 
@@ -705,6 +718,7 @@ def parse_response(
     grounding = candidate.get("groundingMetadata")
 
     if isinstance(grounding, Mapping):
+        common["usage"] = with_hosted_calls(common["usage"], "gemini", "web_search", len(grounding.get("webSearchQueries") or []))
         found = citations_from(grounding)
         text_parts = [p for p in content if isinstance(p, TextPart)]
 
