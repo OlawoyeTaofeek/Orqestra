@@ -4,7 +4,11 @@ Tools: ``add`` (read-only), ``shout`` (no hints: treated as changing something),
 ``picture`` (returns an image), ``slow`` (waits), ``crash`` (the process dies mid-call), ``ping_me`` (the server pings
 the client first), ``grow`` (adds a tool and announces the change), ``whoami`` (shows an environment variable).
 
-Environment: ``MCP_TEST_VERSION`` overrides the protocol version it answers with.
+Environment: ``MCP_TEST_VERSION`` overrides the protocol version it answers with. ``MCP_TEST_ERA`` picks the
+revision: ``legacy`` (default: the ``initialize`` handshake, -32601 for ``server/discover``), ``modern`` (the stateless
+2026-07-28 revision: ``server/discover``, ``_meta`` on every request, ``initialize`` refused with -32022), ``silent``
+(legacy, but unknown requests get no answer at all) or ``future`` (modern, but only a version the client lacks).
+In ``modern`` mode the tool ``ask`` answers ``resultType: input_required``.
 """
 
 import json
@@ -36,6 +40,10 @@ TOOLS = [
     {"name": "grow", "description": "Adds a tool.", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}},
     {"name": "whoami", "description": "Shows SECRET_FOR_TEST.", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}},
 ]
+
+ERA = os.environ.get("MCP_TEST_ERA", "legacy")
+MODERN = "2026-07-28"
+META = "io.modelcontextprotocol/"
 
 write_lock = threading.Lock()
 waiting: dict[str, threading.Event] = {}
@@ -82,6 +90,8 @@ def call(request_id, name, arguments):
         return text("grown")
     if name == "late":
         return text("late tool here")
+    if name == "ask" and ERA == "modern":
+        return {"resultType": "input_required", "inputRequests": {"q1": {"method": "elicitation/create", "params": {}}}}
     if name == "whoami":
         return text(os.environ.get("SECRET_FOR_TEST", "<not set>"))
     return None
@@ -97,6 +107,13 @@ def handle(message):
         return
 
     if request_id is None:  # a notification
+        return
+
+    if ERA in ("modern", "future"):
+        modern(message)
+        return
+
+    if method == "server/discover" and ERA == "silent":
         return
 
     if method == "initialize":
@@ -121,6 +138,49 @@ def handle(message):
             return
     else:
         send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "Method not found"}})
+        return
+
+    send({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+
+def modern(message):
+    method, request_id = message.get("method"), message.get("id")
+    meta = (message.get("params") or {}).get("_meta") or {}
+    supported = [MODERN] if ERA == "modern" else ["2027-03-01"]
+
+    def error(code, text, data=None):
+        send({"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": text, **({"data": data} if data else {})}})
+
+    if method == "initialize" or meta.get(META + "protocolVersion") not in supported:
+        error(-32022, "Unsupported protocol version", {"supported": supported, "requested": meta.get(META + "protocolVersion")})
+        return
+
+    if not isinstance(meta.get(META + "clientCapabilities"), dict):
+        error(-32021, "Missing required client capabilities")
+        return
+
+    if method == "server/discover":
+        result = {
+            "resultType": "complete",
+            "supportedVersions": supported,
+            "capabilities": {"tools": {}},
+            "_meta": {META + "serverInfo": {"name": "modern-server", "version": "2.0"}, "seenClient": meta.get(META + "clientInfo")},
+            "instructions": "Stateless now.",
+            "ttlMs": 60000,
+            "cacheScope": "public",
+        }
+    elif method == "tools/list":
+        tools = [*TOOLS, {"name": "ask", "description": "Needs more input.", "inputSchema": {"type": "object"}}]
+        result = {"resultType": "complete", "tools": tools}
+    elif method == "tools/call":
+        params = message.get("params") or {}
+        result = call(request_id, params.get("name"), params.get("arguments") or {})
+        if result is None:
+            error(-32602, f"Unknown tool: {params.get('name')}")
+            return
+        result.setdefault("resultType", "complete")
+    else:
+        error(-32601, "Method not found")
         return
 
     send({"jsonrpc": "2.0", "id": request_id, "result": result})

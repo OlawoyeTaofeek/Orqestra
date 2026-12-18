@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import gc
 import json
 import sys
@@ -277,6 +278,10 @@ class HttpServer:
         message = json.loads(request.content)
         method, request_id = message.get("method"), message.get("id")
 
+        if method != "initialize" and request.headers.get("mcp-session-id") is None:  # what older servers do (TS SDK)
+            error = {"code": -32000, "message": "Bad Request: Server not initialized"}
+            return httpx.Response(400, json={"jsonrpc": "2.0", "id": None, "error": error})
+
         if method == "initialize":
             body = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "web", "version": "2"}}
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": request_id, "result": body}, headers={"Mcp-Session-Id": "sess-1"})
@@ -351,3 +356,114 @@ def test_the_headers_never_appear_in_the_repr() -> None:
     srv = oq.mcp.http("https://tools.example.com/mcp", headers={"Authorization": "Bearer sk-secret"})
 
     assert "sk-secret" not in repr(srv) and "sk-secret" not in repr(srv.transport)
+
+
+# ============================================================================
+# THE 2026-07-28 REVISION (stateless: server/discover, _meta on every request, no session)
+# ============================================================================
+
+
+async def test_a_2026_server_is_found_with_server_discover_and_used_without_a_handshake() -> None:
+    async with server(env={"MCP_TEST_ERA": "modern"}) as srv:
+        assert srv.protocol_version == "2026-07-28"
+        assert srv.server_info == {"name": "modern-server", "version": "2.0"}
+        assert srv.instructions == "Stateless now."
+        assert await (await tool(srv, "add")).invoke({"a": 2, "b": 3}) == "5"
+        assert srv._era == "modern"  # remembered for reconnects
+
+
+async def test_an_older_server_still_gets_the_initialize_handshake() -> None:
+    async with server() as srv:
+        assert srv.protocol_version == "2025-06-18" and srv._era == "legacy"
+        assert await (await tool(srv, "add")).invoke({"a": 1, "b": 1}) == "2"
+
+
+async def test_an_older_server_that_ignores_server_discover_is_reached_after_the_probe_times_out() -> None:
+    async with server(env={"MCP_TEST_ERA": "silent"}, connect_timeout=1.5) as srv:
+        assert srv.protocol_version == "2025-06-18"
+
+
+async def test_a_server_that_only_speaks_a_newer_revision_is_refused_by_name() -> None:
+    with pytest.raises(MCPProtocolError, match="2027-03-01"):
+        await server(env={"MCP_TEST_ERA": "future"}).connect()
+
+
+async def test_forcing_the_older_handshake_on_a_2026_server_reports_the_servers_error() -> None:
+    with pytest.raises(oq.errors.MCPError, match="-32022"):
+        await server(env={"MCP_TEST_ERA": "modern"}, protocol="legacy").connect()
+
+
+async def test_a_tool_that_asks_for_more_input_is_refused_clearly() -> None:
+    async with server(env={"MCP_TEST_ERA": "modern"}) as srv:
+        with pytest.raises(oq.errors.ToolExecutionError, match="multi round-trip"):
+            await (await tool(srv, "ask")).invoke({})
+
+
+def test_the_protocol_option_is_checked() -> None:
+    with pytest.raises(ValueError, match="protocol"):
+        server(protocol="2026")
+
+
+class ModernHttpServer:
+    """A 2026-07-28 server over HTTP: checks the headers mirror the body, and keeps no session."""
+
+    def __init__(self, supported: str = "2026-07-28") -> None:
+        self.supported = supported
+        self.seen: list[httpx.Request] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        assert request.method == "POST" and "mcp-session-id" not in request.headers
+        message = json.loads(request.content)
+        method, request_id = message.get("method"), message.get("id")
+        meta = (message.get("params") or {}).get("_meta") or {}
+        version = meta.get("io.modelcontextprotocol/protocolVersion")
+
+        def error(code: int, text: str, data: Any = None) -> httpx.Response:
+            body = {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": text, "data": data}}
+            return httpx.Response(400, json=body)
+
+        if version != self.supported:
+            return error(-32022, "Unsupported protocol version", {"supported": [self.supported]})
+
+        if request.headers.get("mcp-protocol-version") != version or request.headers.get("mcp-method") != method:
+            return error(-32020, "Header mismatch")
+
+        if method == "server/discover":
+            info = {"io.modelcontextprotocol/serverInfo": {"name": "web26", "version": "1"}}
+            result: dict[str, Any] = {"resultType": "complete", "supportedVersions": [version], "capabilities": {"tools": {}}, "_meta": info}
+        elif method == "tools/list":
+            schema = {"type": "object", "properties": {"city": {"type": "string", "x-mcp-header": "City"}}}
+            result = {"resultType": "complete", "tools": [{"name": "weather", "inputSchema": schema, "annotations": {"readOnlyHint": True}}]}
+        else:
+            assert request.headers["mcp-name"] == "weather"
+            city = message["params"]["arguments"]["city"]
+            header = request.headers["mcp-param-city"]
+            assert header == city or header == "=?base64?" + base64.b64encode(city.encode()).decode() + "?="
+            result = {"resultType": "complete", "content": [{"type": "text", "text": f"28C in {city}"}]}
+
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": request_id, "result": result})
+
+
+def modern_http(fake: ModernHttpServer, **options: Any) -> oq.mcp.MCPServer:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+
+    return oq.mcp.http("https://tools.example.com/mcp", client=client, **options)
+
+
+async def test_a_2026_http_server_gets_its_headers_and_no_session() -> None:
+    fake = ModernHttpServer()
+
+    async with modern_http(fake) as srv:
+        weather = await tool(srv, "weather")
+        assert await weather.invoke({"city": "Lagos"}) == "28C in Lagos"
+        assert await weather.invoke({"city": "Ìbàdàn"}) == "28C in Ìbàdàn"  # not ASCII: sent Base64-wrapped
+        assert srv.protocol_version == "2026-07-28" and srv.server_info["name"] == "web26"
+
+    assert [r.headers["mcp-method"] for r in fake.seen] == ["server/discover", "tools/list", "tools/call", "tools/call"]
+    assert all(r.method == "POST" for r in fake.seen)  # no DELETE: there was no session to end
+
+
+async def test_a_2026_http_server_on_a_newer_version_is_refused_by_name() -> None:
+    with pytest.raises(MCPProtocolError, match="2027-03-01"):
+        await modern_http(ModernHttpServer(supported="2027-03-01")).connect()

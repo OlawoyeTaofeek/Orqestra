@@ -14,7 +14,6 @@ import orqestra as oq
 from orqestra.errors import (
     BudgetExceededError,
     ConfigurationError,
-    FeatureNotBuiltError,
     GuardrailViolationError,
     HandoffError,
     MaxIterationsExceededError,
@@ -188,11 +187,9 @@ def test_settings_the_agent_owns_are_refused(setting: str) -> None:
         oq.Agent(fake_llm()[0]).run("hi", **options)
 
 
-def test_a_reserved_argument_fails_loudly_instead_of_being_ignored() -> None:
-    with pytest.raises(FeatureNotBuiltError, match="Stage 4") as caught:
-        oq.Agent(fake_llm()[0], checkpointer=object())
-
-    assert caught.value.feature == "checkpointer"
+def test_a_checkpointer_that_is_not_one_fails_loudly() -> None:
+    with pytest.raises(ConfigurationError, match="does not implement Checkpointer: missing delete, get, history, put"):
+        oq.Agent(fake_llm()[0], checkpointer=object())  # type: ignore[arg-type]
 
 
 def test_an_agent_without_a_model_says_how_to_fix_it() -> None:

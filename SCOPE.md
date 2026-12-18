@@ -39,12 +39,12 @@ These come first. A parity feature never delays one of these.
 ### D2. Survive crashes and wait for people (Stage 4)
 
 - [x] Approval before a tool runs: approve, change the arguments, or refuse
-- [ ] State saved after every step (SQLite first, then Postgres)
-- [ ] Pause for days without keeping a process alive, then continue from the exact step
+- [~] State saved after every tool round (`Agent(checkpointer=oq.stores.SQLiteCheckpointer(...))`; SQLite and memory built, Postgres not yet). Tested offline: a run that crashes mid-way resumes from the last saved round (`tests/unit/agents/test_durable.py`). Not checked live with a model yet
+- [~] Pause for days without keeping a process alive, then continue from the exact step: an approval with no one to answer pauses the run (`result.paused`, `result.pending_approvals`); `agent.resume(run_id, {approval_id: True})` continues in a new process. Tested offline, including a payment made exactly once after a crash. Not checked live yet
 - [ ] Replay and fork from any step
 - [ ] **NEW** Optional adapter for an outside engine such as Temporal or DBOS, for teams that already run one
 
-**Proof:** a refund waits for a manager, the process is killed, the manager approves three days later, and the refund happens once.
+**Proof:** a refund waits for a manager, the process is killed, the manager approves three days later, and the refund happens once. **Partly shown (2026-12-18, offline, fake model):** pause, restart in a new process, approve, and the side-effecting tool runs once, also after a crash between saves. Waiting three real days and a live model are not tested.
 
 ### D3. Budgets that really hold
 
@@ -64,9 +64,10 @@ These come first. A parity feature never delays one of these.
 
 - [x] Typed events for every run, model call, tool call, retry and fallback
 - [x] Every response says which model answered and why
-- [~] Live terminal view of a run (`oq.observability.ConsoleView`): agents, streamed model text, tool calls with arguments and output, hand-offs, cost per agent. Checked live on OpenAI with example 10 (2026-12-18). Not a stored trace: nothing is kept after the run
-- [ ] Local trace page: free, offline, no account
-- [ ] OpenTelemetry export, so traces also work in LangSmith, Langfuse, Phoenix or Grafana
+- [~] Live terminal view of a run (`oq.observability.ConsoleView`): agents, streamed model text, tool calls with arguments and output, hand-offs, cost per agent. Checked live on OpenAI with example 10 (2026-12-18)
+- [x] Stored traces, offline, no account: `oq.observability.trace(agent, SQLiteTraceStore("traces.db"))`; one span per agent, model call and tool call, nested exactly (a tool call that runs an agent holds that agent's calls); secrets masked by name and by shape before storing; `orqestra traces list` / `orqestra traces show ID` in the terminal. Checked on example 10 offline (2026-12-18)
+- [ ] Local trace page in a browser
+- [~] OpenTelemetry export (OTLP/HTTP JSON, GenAI and OpenInference attributes), with presets `OTLPExporter.langsmith()`, `.arize()`, `.phoenix()`. Payload tested offline; not sent to any of those services yet (no keys)
 - [x] API keys are removed from provider errors
 - [x] Input guardrails cover every path to a model: `chat`, `stream`, `ToolLoop` and older history (fixed 2026-12-17; plain calls used to skip them)
 - [ ] Full secrets and personal-data audit across events and traces (hardening gate)
@@ -113,8 +114,8 @@ These come first. A parity feature never delays one of these.
 | [x] | Tools from Python functions, types and docstrings | all | 2 |
 | [x] | Parallel calls, timeouts, retries, guards, call limits | LC, PA | 2 |
 | [x] | Tool loop with step limit, cost limit and loop detection | all | 2 |
-| [~] | MCP client (stdio and Streamable HTTP), so thousands of existing tools work. Speaks protocol 2025-06-18; servers that speak only 2026-07-28 (no handshake, no sessions) are not supported yet | all | 3 (moved from 8) |
-| [~] | Ready-made tools (`oq.toolkit`): web search (Tavily, Exa, Brave, Firecrawl, SearXNG, DuckDuckGo, your own), read page, Wikipedia, arXiv, files, JSON/CSV queries, time, calculator, HTTP API, ask_user, transcribe, finish, bundles (Tavily, Exa, Firecrawl), hosted tools (`oq.hosted`); not built: run_python and bash (Stage 8 sandbox), the deep-agent preset | all | 2.5 |
+| [~] | MCP client (stdio and Streamable HTTP), so thousands of existing tools work. Speaks 2026-07-28 (stateless: `server/discover`, `_meta` on every request, `Mcp-Method`/`Mcp-Name`/`Mcp-Param-*` headers, no session) and falls back to the `initialize` handshake of 2025-11-25 and earlier, like the official Python SDK's `auto` mode. Tested against fake servers of both kinds; a real 2026-07-28 server not run yet. Multi round-trip requests (`input_required`) are refused with a clear error | all | 3 (moved from 8) |
+| [~] | Ready-made tools (`oq.toolkit`): web search (Tavily, Exa, Brave, Firecrawl, SearXNG, DuckDuckGo, your own), read page, Wikipedia, arXiv, files, JSON/CSV queries, time, calculator, HTTP API, ask_user, transcribe, finish, bundles (Tavily, Exa, Firecrawl), hosted tools (`oq.hosted`); `run_python` (Docker sandbox: no network, read-only, non-root, memory/CPU/process/time limits; checked live 2026-12-18), `web_search` falls back to Wikipedia when DuckDuckGo refuses; not built: bash, the deep-agent preset | all | 2.5 |
 | [ ] | Provider-hosted tools: web search, code execution | all | 2 |
 | [ ] | **NEW** Tools generated from an OpenAPI file | LC | 2.5 |
 | [ ] | **NEW** Use existing LangChain and LlamaIndex tools as they are | - | 2.5 |
@@ -171,7 +172,7 @@ These come first. A parity feature never delays one of these.
 | [ ] | Versioned prompts | LC, PA | 5.3 |
 | [ ] | Datasets, scorers and experiments; CI fails on a regression | all | 7 |
 | [~] | Offline testing (`FakeProvider` exists; record and replay does not) | PA | 4 |
-| [ ] | Sandbox for code, browser tools | LC, PA | 8 |
+| [~] | Sandbox for code (`oq.toolkit.run_python`, Docker; a plain subprocess only when asked for); browser tools not built | LC, PA | 8 |
 | [ ] | Command line tool and local UI | LC | 9 |
 | [ ] | Deploy an agent as an API | LC, LI | 10 |
 

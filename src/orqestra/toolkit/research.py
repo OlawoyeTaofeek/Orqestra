@@ -89,6 +89,9 @@ async def _json(http: httpx.AsyncClient, url: str, params: dict[str, Any]) -> di
     if response.status_code == 404:
         return {}
 
+    if response.status_code == 403:  # seen from some networks on 2026-12-18, for every httpx client
+        raise FetchError("Wikipedia refused this automated client (HTTP 403, robot policy https://w.wiki/4wJS). Use web_search instead.")
+
     if response.status_code != 200:
         raise FetchError(f"Wikipedia answered HTTP {response.status_code}.")
 

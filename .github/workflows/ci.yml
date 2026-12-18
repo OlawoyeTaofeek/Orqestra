@@ -19,12 +19,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v9.0.0
         with:
           python-version: "3.11"
       - run: uv sync --locked
       - name: Lint
-        run: uv run ruff check src/orqestra tests scripts examples
+        run: uv run ruff check src/orqestra tests scripts examples apps
       - name: Types
         run: uv run mypy --strict src/orqestra examples
       - name: Public API files are up to date
@@ -43,18 +43,18 @@ jobs:
             python: "3.12"
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v9.0.0
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
-      - run: uv run pytest -q -p no:cacheprovider
+      - run: uv run pytest -q -p no:cacheprovider tests apps/insight_desk/tests
 
   package:
     name: Build and install the package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v9.0.0
         with:
           python-version: "3.11"
       - run: uv build

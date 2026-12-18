@@ -19,6 +19,7 @@ from orqestra.core.errors import (
     BudgetExceededError,
     OperationCancelledError,
     RateLimitError,
+    ToolArgumentsError,
     ToolExecutionError,
     ToolFatalError,
     ToolOutcomeUnknownError,
@@ -393,6 +394,21 @@ def test_approval_modified_arguments_are_used() -> None:
     out = run(ToolExecutor([wire], approvals=approver).execute(call("wire", amount=5000)))
 
     assert out.result.content == "sent 1" and out.call.arguments == {"amount": 1}
+
+
+def test_a_call_that_cannot_run_is_sent_back_to_the_model_without_asking_anyone() -> None:
+    approver = Approver()
+    out = run(ToolExecutor([wire], approvals=approver).execute(call("wire", amount="a lot")))
+
+    assert out.is_error and isinstance(out.error, ToolArgumentsError) and "amount" in str(out.result.content)
+    assert approver.requests == [] and out.attempts == 0  # nobody was asked to approve a call that would fail
+
+
+def test_a_change_made_by_the_approver_is_checked_too() -> None:
+    approver = Approver(ApprovalDecision(decision="modified", arguments={"amount": "five"}))
+    out = run(ToolExecutor([wire], approvals=approver).execute(call("wire", amount=5)))
+
+    assert out.is_error and isinstance(out.error, ToolArgumentsError) and out.attempts == 0
 
 
 def test_approval_without_handler_fails_closed() -> None:

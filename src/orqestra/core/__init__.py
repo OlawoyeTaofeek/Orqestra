@@ -37,6 +37,7 @@ __all__ = [
     "AgentTimeoutError",
     "AnyEvent",
     "ApprovalDecision",
+    "ApprovalDeferred",
     "ApprovalError",
     "ApprovalExpiredError",
     "ApprovalHandler",

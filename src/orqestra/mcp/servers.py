@@ -24,7 +24,7 @@ import contextlib
 import os
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
-from typing import Any, Self
+from typing import Any, Literal, Self
 from urllib.parse import urlparse
 
 import httpx
@@ -146,6 +146,10 @@ class MCPServer:
             changes something. ``None`` (default): read-only exactly when the server marks it ``readOnlyHint``.
         timeout: Seconds to wait for one tool call. The tool executor's own timeout also applies.
         connect_timeout: Seconds for starting the server and the handshake.
+        protocol: Which MCP revision to speak. ``"auto"`` (default) asks ``server/discover`` first (the stateless
+            2026-07-28 revision) and falls back to the ``initialize`` handshake of earlier revisions; the answer is
+            remembered for reconnects. ``"modern"`` or ``"legacy"`` skip the question (a legacy server that ignores
+            unknown requests otherwise costs up to 10 seconds on the first connect).
     """
 
     def __init__(
@@ -160,9 +164,13 @@ class MCPServer:
         side_effects: bool | None = None,
         timeout: float = 60.0,
         connect_timeout: float = 30.0,
+        protocol: Literal["auto", "modern", "legacy"] = "auto",
     ) -> None:
         if timeout <= 0 or connect_timeout <= 0:
             raise ValueError("timeout and connect_timeout must be positive.")
+
+        if protocol not in ("auto", "modern", "legacy"):
+            raise ValueError("protocol must be 'auto', 'modern' or 'legacy'.")
 
         self.transport = transport
         self.name = name
@@ -173,6 +181,8 @@ class MCPServer:
         self.side_effects = side_effects
         self.timeout = timeout
         self.connect_timeout = connect_timeout
+        self.protocol = protocol
+        self._era: Literal["auto", "modern", "legacy"] = protocol  # what the server turned out to speak
         self._session: MCPSession | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._lock: asyncio.Lock | None = None
@@ -187,6 +197,11 @@ class MCPServer:
     def instructions(self) -> str | None:
         """What the server says about how to use it (from the handshake), if anything."""
         return self._session.instructions if self._session is not None else None
+
+    @property
+    def protocol_version(self) -> str | None:
+        """The MCP revision agreed with the server (``None`` before connecting)."""
+        return self._session.protocol_version if self._session is not None else None
 
     @property
     def server_info(self) -> dict[str, Any]:
@@ -219,7 +234,7 @@ class MCPServer:
             session = MCPSession(self.transport, server=self.name, timeout=self.timeout, client_version=_client_version())
 
             try:
-                await session.start(timeout=self.connect_timeout)
+                await session.start(timeout=self.connect_timeout, era=self._era)
             except BaseException:
                 with contextlib.suppress(Exception):
                     await session.close()
@@ -227,6 +242,7 @@ class MCPServer:
                 raise
 
             self._session = session
+            self._era = "modern" if session.modern else "legacy"
 
     def _abandon(self) -> None:
         """Forget a connection made on another event loop (a local server process is stopped)."""
@@ -359,6 +375,7 @@ def stdio(
     side_effects: bool | None = None,
     timeout: float = 60.0,
     connect_timeout: float = 60.0,
+    protocol: Literal["auto", "modern", "legacy"] = "auto",
 ) -> MCPServer:
     """An MCP server run as a local program.
 
@@ -371,7 +388,7 @@ def stdio(
         env: Extra environment variables for the program. Your own environment is **not** passed on (only ``PATH``,
             the user's folders and proxy settings), so give the server the keys it needs here, or set ``inherit_env``.
         cwd: Working folder for the program.
-        prefix, only, exclude, approve, side_effects, timeout, connect_timeout: See ``MCPServer``. The first start of a
+        prefix, only, exclude, approve, side_effects, timeout, connect_timeout, protocol: See ``MCPServer``. The first start of a
             server fetched by ``npx`` or ``uvx`` may take a while, hence the longer ``connect_timeout``.
     """
     label = name or _name_from_command(command, args)
@@ -387,6 +404,7 @@ def stdio(
         side_effects=side_effects,
         timeout=timeout,
         connect_timeout=connect_timeout,
+        protocol=protocol,
     )
 
 
@@ -403,6 +421,7 @@ def http(
     side_effects: bool | None = None,
     timeout: float = 60.0,
     connect_timeout: float = 30.0,
+    protocol: Literal["auto", "modern", "legacy"] = "auto",
 ) -> MCPServer:
     """An MCP server at a URL (Streamable HTTP).
 
@@ -413,7 +432,7 @@ def http(
         name: Defaults to the host name.
         headers: Sent with every request (a token). Never logged or shown in events.
         client: Your own ``httpx.AsyncClient``.
-        prefix, only, exclude, approve, side_effects, timeout, connect_timeout: See ``MCPServer``.
+        prefix, only, exclude, approve, side_effects, timeout, connect_timeout, protocol: See ``MCPServer``.
     """
     label = name or (urlparse(url).hostname or "mcp").split(".")[0]
     transport = HTTPTransport(url, headers=headers, server=label, client=client, connect_timeout=connect_timeout)
@@ -428,6 +447,7 @@ def http(
         side_effects=side_effects,
         timeout=timeout,
         connect_timeout=connect_timeout,
+        protocol=protocol,
     )
 
 

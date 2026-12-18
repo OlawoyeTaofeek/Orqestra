@@ -909,6 +909,14 @@ class RunContext:
         """Id of the current step (``None`` before the first ``begin_step``)."""
         return self._shared.step_id
 
+    def continue_from_step(self, step: int) -> None:
+        """Set the step count of a resumed run to where it stopped, so step-based ids (tool idempotency keys) match."""
+        if step < 0:
+            raise ValueError("step cannot be negative.")
+
+        with self._shared.lock:
+            self._shared.step = max(self._shared.step, step)
+
     def begin_step(self) -> str:
         """Start a new step; returns its id. Events emitted afterwards carry it."""
         with self._shared.lock:

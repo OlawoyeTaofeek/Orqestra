@@ -146,6 +146,49 @@ def test_auto_uses_tavily_when_its_key_is_set_and_says_what_to_do_when_duckduckg
         assert run(oq.toolkit.web_search, query="x").cost_usd == 0.008
 
 
+WIKIPEDIA_REPLY = {"query": {"search": [{"title": "Lagos State", "snippet": '<span class="searchmatch">Lagos</span> State is a state', "timestamp": "2026-12-17T20:26:39Z"}]}}
+
+
+def test_auto_falls_back_to_wikipedia_when_duckduckgo_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("TAVILY_API_KEY", "EXA_API_KEY", "BRAVE_API_KEY", "FIRECRAWL_API_KEY", "SEARXNG_URL"):
+        monkeypatch.delenv(key, raising=False)
+
+    seen: list[str] = []
+
+    def web(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.host)
+        if request.url.host == "en.wikipedia.org":
+            assert request.url.params["srsearch"] == "Lagos" and request.url.params["list"] == "search"
+            return httpx.Response(200, json=WIKIPEDIA_REPLY)
+        return httpx.Response(202, text="<html>bot check</html>")
+
+    with offline(web):
+        output = run(oq.toolkit.web_search, query="Lagos")
+
+    assert seen == ["html.duckduckgo.com", "en.wikipedia.org"]
+    assert output.content == [{"title": "Lagos State", "url": "https://en.wikipedia.org/wiki/Lagos_State", "snippet": "Lagos State is a state", "source": "wikipedia", "published": "2026-12-17T20:26:39Z"}]
+
+
+def test_auto_prefers_your_searxng_server_to_duckduckgo(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("TAVILY_API_KEY", "EXA_API_KEY", "BRAVE_API_KEY", "FIRECRAWL_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("SEARXNG_URL", "http://search.local:8888")
+    reply = {"results": [{"title": "Kano", "url": "https://kano.example/", "content": "Ancient city", "engine": "wikipedia"}]}
+
+    with offline(lambda request: httpx.Response(200, json=reply) if request.url.host == "search.local" else httpx.Response(500)):
+        assert run(oq.toolkit.web_search, query="Kano").content[0]["source"] == "searxng/wikipedia"
+
+
+def test_wikipedia_can_be_searched_in_an_african_language() -> None:
+    with offline(lambda request: httpx.Response(200, json=WIKIPEDIA_REPLY) if request.url.host == "yo.wikipedia.org" else httpx.Response(404)):
+        output = run(oq.toolkit.web_search(backend=oq.toolkit.search.Wikipedia("yo")), query="Èkó")
+
+    assert output.content[0]["url"].startswith("https://yo.wikipedia.org/wiki/")
+
+    with pytest.raises(ValueError, match="language"):
+        oq.toolkit.search.Wikipedia("en.evil.com/")
+
+
 def test_duckduckgo_results_are_read_with_their_real_addresses_and_ads_left_out() -> None:
     page = """
       <div class="result results_links result--ad"><a class="result__a" href="https://ads.example/">Buy now</a></div>

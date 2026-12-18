@@ -14,15 +14,16 @@ from __future__ import annotations
 import contextlib
 import json
 from collections import Counter
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from orqestra.agents.durable import PendingApproval, RunStatus, SavedRun, order_tool_results
 from orqestra.agents.result import AgentResult, AgentStep, HandoffRecord
 from orqestra.agents.session import prepare_history, save_session, session_lock
-from orqestra.core.blocks import TextPart
+from orqestra.core.blocks import TextPart, ToolCall
 from orqestra.core.context import Budget, RunContext, current_run_context
 from orqestra.core.errors import (
     OrqestraError,
@@ -31,6 +32,7 @@ from orqestra.core.errors import (
     GuardrailViolationError,
     HandoffError,
     OperationCancelledError,
+    RunStateError,
 )
 from orqestra.core.events import (
     ErrorInfo,
@@ -39,12 +41,17 @@ from orqestra.core.events import (
     RunCancelled,
     RunCompleted,
     RunFailed,
+    RunPaused,
+    RunResumed,
     RunStarted,
+    StepCompleted,
+    StepFailed,
+    StepStarted,
     StreamEvent,
     preview,
 )
 from orqestra.core.messages import AIMessage, HumanMessage, Message, SystemMessage, coerce_messages, user
-from orqestra.core.protocols import Guardrail, GuardrailStage, SessionRecord, Tool
+from orqestra.core.protocols import ApprovalDecision, Guardrail, GuardrailStage, SessionRecord, Tool
 from orqestra.core.typed_output import to_jsonable
 from orqestra.core.usage import Usage
 from orqestra.hosted import HostedTool
@@ -97,6 +104,15 @@ class RunOptions:
     timeout: float | None = None
     model_settings: dict[str, Any] = field(default_factory=dict)
     inherit_llm: LLM | None = None
+    resume: Resume | None = None
+
+
+@dataclass
+class Resume:
+    """A saved run to continue, and the decisions for its pending approvals (by approval id)."""
+
+    saved: SavedRun
+    decisions: dict[str, ApprovalDecision] = field(default_factory=dict)
 
 
 class RunState:
@@ -128,12 +144,26 @@ async def execute(
     owned = given is None
     began = ctx.clock.monotonic()
 
-    def emit(event: RunStarted | RunCompleted | RunFailed | RunCancelled) -> None:
+    def emit(event: RunStarted | RunCompleted | RunFailed | RunCancelled | RunPaused) -> None:
         if owned:
             ctx.emit(event)
+        elif isinstance(event, RunPaused):
+            ctx.emit(StepCompleted(step_type="agent", name=agent.name))
+        elif isinstance(event, RunStarted):  # an agent run inside another run is a step of it, on its own span
+            ctx.emit(StepStarted(step_type="agent", name=agent.name))
+        elif isinstance(event, RunCompleted):
+            ctx.emit(StepCompleted(step_type="agent", name=agent.name, duration_ms=event.duration_ms))
+        elif isinstance(event, RunFailed):
+            ctx.emit(StepFailed(step_type="agent", name=agent.name, error=event.error, duration_ms=event.duration_ms))
+        else:
+            ctx.emit(StepFailed(step_type="agent", name=agent.name, error=ErrorInfo(type="RunCancelled", code="cancelled", message=event.reason or "")))
 
     guarded = bool(agent.input_guardrails) or (llm.hooks is not None and bool(llm.hooks.names("run.start")))
-    emit(RunStarted(name=agent.name, kind="agent", model=llm.model, input_preview=None if guarded else preview(_prompt_text(prompt))))
+    shown = options.resume.saved.input if options.resume is not None else _prompt_text(prompt)
+    emit(RunStarted(name=agent.name, kind="agent", model=llm.model, input_preview=None if guarded else preview(shown)))
+
+    if options.resume is not None and owned:
+        ctx.emit(RunResumed(from_step=options.resume.saved.rounds))
 
     run = _Run(agent, llm, ctx, options, streaming=streaming)
 
@@ -151,12 +181,14 @@ async def execute(
 
             result = await run.finish()
 
-            if store is not None and record is not None and result.new_messages:
+            if store is not None and record is not None and result.new_messages and not result.paused:
                 summary = [run.summary] if run.summary is not None else []
                 await save_session(store, record.session_id, [*summary, *result.new_messages], expected_version=record.version)
     except Exception as exc:
         if agent.undo_on_failure and ctx.side_effects:
             await run.undo(exc)
+
+        await run.save_failure(exc)
 
         if isinstance(exc, OperationCancelledError):
             emit(RunCancelled(reason=str(exc)))
@@ -170,6 +202,11 @@ async def execute(
         raise
 
     state.result = result
+
+    if result.paused:
+        emit(RunPaused(reason="Waiting for approval.", approval_id=result.pending_approvals[0].approval_id))
+        return
+
     emit(
         RunCompleted(
             output_preview=preview(result.text),
@@ -243,11 +280,40 @@ class _Run:
         self.summary: SystemMessage | None = None
         self.extra_usage: list[Usage] = []  # model calls outside the segments (history summaries)
         self._result: AgentResult[Any] | None = None
+        self.checkpointer = entry.checkpointer
+        self.paused: list[PendingApproval] = []
+        self.rounds_before = 0  # rounds saved before this process resumed the run
+        self.input_text: str | None = None
+        self._last_checkpoint: str | None = None
+        self._resumed_messages: list[Message] = []
+        self._ended_on_resume: ToolExecution | None = None  # an approved ``ends_run`` call: the run's answer
 
     # --------------------------------------------------------------- segments
     async def segments(self, prompt: Any, record: SessionRecord | None) -> AsyncGenerator[AgentItem, None]:
         entry = self.entry
         check_deps(entry, self.ctx.deps)  # before anything costs money
+
+        if self.options.resume is not None:
+            active, messages = await self._restore(self.options.resume)
+
+            async for item in self._decided(active, messages, self.options.resume):
+                yield item
+
+            messages = self._resumed_messages
+
+            if self._ended_on_resume is not None:  # the approved call gave the answer: the model is not asked again
+                self.path.append(active.name)
+                self.last_agent = active
+                return
+        else:
+            active, messages = await self._start(prompt, record)
+
+        async for item in self._segments(active, messages):
+            yield item
+
+    async def _start(self, prompt: Any, record: SessionRecord | None) -> tuple[Agent[Any], list[Message]]:
+        entry = self.entry
+        self.input_text = _prompt_text(prompt)
         earlier = list(record.messages) if record is not None else []
         new = await self._guard_input(_input_messages(entry, prompt))  # first: a blocked input costs nothing
         prepared = await prepare_history(entry.history, earlier, llm=entry.llm or self.llm, ctx=self.ctx)
@@ -259,8 +325,12 @@ class _Run:
         self.transcript = [*shown, *new]
         self.shown_before = len(shown)
         messages = list(self.transcript)
+        await self._save("running", entry, messages)  # from here a crash can be resumed
 
-        active, llm, note = entry, self.llm, None
+        return entry, messages
+
+    async def _segments(self, active: Agent[Any], messages: list[Message]) -> AsyncGenerator[AgentItem, None]:
+        entry, llm, note = self.entry, self.llm, None
         visits: Counter[str] = Counter()
 
         while True:
@@ -271,6 +341,9 @@ class _Run:
             loop, handoffs = await self._loop_for(active, llm, note)
             segment_ctx = self.ctx.child()
             segment_ctx.agent = active.name
+
+            if self.checkpointer is not None:
+                loop.on_round = self._saver(active, given=len(messages))
 
             if active is not entry and active.max_cost_usd is not None:
                 segment_ctx.budget = Budget(max_cost_usd=active.max_cost_usd, name=f"agent:{active.name}", parent=self.ctx.budget)
@@ -292,6 +365,13 @@ class _Run:
                 result = await loop.arun(messages, context=segment_ctx, **settings)
 
             self._record(active, result, given=len(messages))
+
+            if result.stop_reason == "paused":  # a tool waits for a person: save, and end this process's part
+                self.paused = [_pending(active, execution) for execution in result.pending]
+                self.last_agent = active
+                await self._save("paused", active, list(result.messages))
+                break
+
             ending = result.ended_by
             target = handoffs.get(ending.call.name) if ending is not None else None
 
@@ -370,6 +450,7 @@ class _Run:
             approvals=active.approvals,
             idempotency=active.idempotency,
             default_timeout=active.tool_timeout,
+            defer_approvals=self.checkpointer is not None,  # a durable run pauses for a person instead of refusing
         )
         system = await active._system_prompt(self.ctx, note)
         loop = ToolLoop(
@@ -449,14 +530,25 @@ class _Run:
 
     async def finish(self) -> AgentResult[Any]:
         last, agent = self.last, self.last_agent
-        assert last is not None
-        ending = last.ended_by
+        ending = self._ended_on_resume or (last.ended_by if last is not None else None)
+        assert last is not None or ending is not None
+
+        if self.paused:
+            self._result = AgentResult(
+                output=None, text="", messages=list(self.transcript), new_messages=self.transcript[self.shown_before :],
+                steps=tuple(self.steps), path=tuple(self.path), handoffs=tuple(self.handoffs), stop_reason="paused",
+                run_id=self.ctx.run_id, trace_id=self.ctx.trace_id, session_id=self.options.session, usage=self._usage(),
+                status="paused", pending_approvals=tuple(self.paused),
+            )
+
+            return self._result
 
         if ending is not None:
             content = ending.result.content
             text = content if isinstance(content, str) else "\n".join(p.text for p in content if isinstance(p, TextPart))
             output: Any = self._typed(ending.call.name, agent, text)
         else:
+            assert last is not None
             text = last.text
             output = last.parsed if agent.output_type is not None else text
 
@@ -473,12 +565,7 @@ class _Run:
                 output = cleaned if not isinstance(output, BaseModel) else output
                 self._replace_answer(cleaned)
 
-        scope = scope_of(self.ctx)
-        spent = [e.result.metadata["cost_usd"] for step in self.steps for e in step.executions if isinstance(e.result.metadata.get("cost_usd"), (int, float))]
-        tools = [Usage(cost_usd=float(sum(spent)))] if spent else []  # paid tools (a search), charged with oq.tools.paid
-        usage = Usage.sum(
-            [*(step.response.usage for step in self.steps), *self.extra_usage, *tools, *(scope.sub_usage if scope is not None else [])]
-        )
+        usage = self._usage()
 
         self._result = AgentResult(
             output=output,
@@ -488,14 +575,98 @@ class _Run:
             steps=tuple(self.steps),
             path=tuple(self.path),
             handoffs=tuple(self.handoffs),
-            stop_reason=last.stop_reason,
+            stop_reason=last.stop_reason if last is not None and self._ended_on_resume is None else "tool",
             run_id=self.ctx.run_id,
             trace_id=self.ctx.trace_id,
             session_id=self.options.session,
             usage=usage,
         )
+        await self._save("completed", agent, list(last.messages) if last is not None and self._ended_on_resume is None else list(self._resumed_messages), output=text)
 
         return self._result
+
+    def _usage(self) -> Usage:
+        scope = scope_of(self.ctx)
+        spent = [e.result.metadata["cost_usd"] for step in self.steps for e in step.executions if isinstance(e.result.metadata.get("cost_usd"), (int, float))]
+        tools = [Usage(cost_usd=float(sum(spent)))] if spent else []  # paid tools (a search), charged with oq.tools.paid
+
+        return Usage.sum([*(step.response.usage for step in self.steps), *self.extra_usage, *tools, *(scope.sub_usage if scope is not None else [])])
+
+    # ---------------------------------------------------------------- durable
+    def _saver(self, active: Agent[Any], *, given: int) -> Callable[[list[Message]], Awaitable[None]]:
+        async def save(messages: list[Message]) -> None:
+            await self._save("running", active, messages, extra=messages[given:])
+
+        return save
+
+    async def _save(
+        self, status: RunStatus, active: Agent[Any], messages: list[Message], *, extra: Sequence[Message] = (), output: str | None = None, error: str | None = None
+    ) -> None:
+        """Save the run (a durable run only): what the speaking agent sees next, the whole transcript, pending calls."""
+        if self.checkpointer is None:
+            return
+
+        rounds = self.rounds_before + len(self.steps) + (1 if extra else 0)
+        saved = SavedRun(
+            run_id=self.ctx.run_id, agent=self.entry.name, active_agent=active.name, status=status, messages=messages,
+            transcript=[*self.transcript, *extra], shown_before=self.shown_before, pending=self.paused if status == "paused" else [],
+            usage=self._usage(), rounds=rounds, step=self.ctx.step, input=preview(self.input_text) if self.input_text else None, output=output,
+            error=error, session_id=self.options.session, path=list(self.path),
+        )
+        checkpoint = saved.to_checkpoint(parent_id=self._last_checkpoint)
+        await self.checkpointer.put(checkpoint)
+        self._last_checkpoint = checkpoint.id
+
+    async def save_failure(self, error: Exception) -> None:
+        """Record that the run failed (a crash leaves it 'running' instead, which ``resume`` continues)."""
+        with contextlib.suppress(Exception):  # the run's own error is the one to report
+            last = self.last.messages if self.last is not None else self.transcript
+            await self._save("failed", self.last_agent, list(last), error=f"{type(error).__name__}: {error}")
+
+    async def _restore(self, resume: Resume) -> tuple[Agent[Any], list[Message]]:
+        saved = resume.saved
+        active = _find_agent(self.entry, saved.active_agent)
+        self.transcript = list(saved.transcript)
+        self.shown_before = saved.shown_before
+        self.path = list(saved.path)
+        self.rounds_before = saved.rounds
+        self.input_text = saved.input
+        self.ctx.continue_from_step(saved.step)  # the same steps get the same tool idempotency keys as before a crash
+        self.extra_usage.append(saved.usage)  # the run's cost so far is part of this result
+
+        if saved.usage.cost_usd:
+            with contextlib.suppress(Exception):  # counts against the run's budget; over it, the next call refuses
+                self.ctx.record_usage(saved.usage)
+
+        return active, list(saved.messages)
+
+    async def _decided(self, active: Agent[Any], messages: list[Message], resume: Resume) -> AsyncGenerator[AgentItem, None]:
+        """Run (or decline) the calls that waited for a person, then continue from the completed tool results."""
+        self._resumed_messages = messages
+        pending = resume.saved.pending
+
+        if not pending:
+            return
+
+        loop, handoffs = await self._loop_for(active, active.llm or self.llm, None)
+        segment_ctx = self.ctx.child()
+        segment_ctx.agent = active.name
+        results: dict[str, Message] = {}
+
+        for item in pending:
+            execution = await loop.executor.execute(item.call, segment_ctx, decision=resume.decisions[item.approval_id], approval_id=item.approval_id)
+            results[item.call.id] = execution.message
+
+            if execution.ends_run and not execution.is_error and item.call.name not in handoffs and self._ended_on_resume is None:
+                self._ended_on_resume = execution
+
+            if self.streaming:
+                yield execution
+
+        calls = _last_calls(messages)
+        self._resumed_messages = order_tool_results(messages, calls, results)
+        self.transcript = order_tool_results(self.transcript, calls, results)
+        await self._save("running", active, self._resumed_messages)
 
     def _replace_answer(self, text: str) -> None:
         for index in range(len(self.transcript) - 1, -1, -1):
@@ -601,3 +772,40 @@ def _unique(guards: Sequence[Guardrail]) -> list[Guardrail]:
 
 def _since(ctx: RunContext, began: float) -> float:
     return max(0.0, (ctx.clock.monotonic() - began) * 1000.0)
+
+
+def _pending(active: Agent[Any], execution: ToolExecution) -> PendingApproval:
+    request = execution.deferred
+    assert request is not None
+
+    return PendingApproval(approval_id=request.approval_id, agent=active.name, call=execution.call, reason=request.reason, requested_at=request.timestamp)
+
+
+def _last_calls(messages: Sequence[Message]) -> list[ToolCall]:
+    """The tool calls of the model's latest message that asked for some."""
+    for message in reversed(messages):
+        if isinstance(message, AIMessage) and message.tool_calls:
+            return list(message.tool_calls)
+
+    return []
+
+
+def _find_agent(entry: Agent[Any], name: str) -> Agent[Any]:
+    """The agent called ``name`` among ``entry`` and the agents it can hand to (directly or further on)."""
+    seen: set[int] = set()
+    queue: list[Agent[Any]] = [entry]
+
+    while queue:
+        agent = queue.pop(0)
+
+        if id(agent) in seen:
+            continue
+
+        seen.add(id(agent))
+
+        if agent.name == name:
+            return agent
+
+        queue.extend(handoff.agent for handoff in agent._handoff_map().values())
+
+    raise RunStateError(f"The saved run was speaking with agent '{name}', which '{entry.name}' can no longer reach.", status="paused")

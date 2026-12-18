@@ -39,21 +39,31 @@ from typing import Any, Generic, Literal, cast
 from pydantic import BaseModel
 from typing_extensions import TypeVar
 
-from orqestra.agents.loop import AgentItem, RunOptions, RunState, execute, scope_of
+from orqestra.agents.durable import DecisionLike, RunInfo, RunStatus, SavedRun, decision_of, list_runs
+from orqestra.agents.loop import AgentItem, Resume, RunOptions, RunState, execute, scope_of
 from orqestra.agents.result import AgentResult
 from orqestra.agents.session import History
 from orqestra.core.context import RunContext, ToolCallContext, current_run_context
-from orqestra.core.errors import FeatureNotBuiltError, ToolArgumentsError, ToolDefinitionError
+from orqestra.core.errors import (
+    ApprovalNotFoundError,
+    ConfigurationError,
+    RunNotFoundError,
+    RunStateError,
+    ToolArgumentsError,
+    ToolDefinitionError,
+)
 from orqestra.core.events import TextDelta
 from orqestra.core.hooks import HookManager
 from orqestra.core.protocols import (
     ApprovalHandler,
+    Checkpointer,
     Guardrail,
     IdempotencyStore,
     SessionStore,
     Tool,
     ToolContext,
     ToolSource,
+    ensure_implements,
 )
 from orqestra.core.stores import InMemoryIdempotencyStore, InMemorySessionStore
 from orqestra.core.typed_output import structured_schema, validate_structured
@@ -366,7 +376,10 @@ class Agent(Generic[OutputT, DepsT]):
         max_handoffs: Most handoffs in one run.
         max_visits: Most times one agent may take over in one run (stops A to B to A to B ...).
         hooks: Hooks for the ``LLM`` built from ``model`` (give an ``LLM`` with its own hooks otherwise).
-        checkpointer: Reserved for durable runs (Stage 4); giving one raises ``FeatureNotBuiltError``.
+        checkpointer: Makes runs durable (``oq.stores.SQLiteCheckpointer``): the run is saved after every round, so
+            ``agent.resume(run_id)`` continues it after a crash; and a tool needing approval pauses the run
+            (``result.paused``) until ``agent.resume(run_id, approvals={...})``. Pair it with a durable
+            ``idempotency`` store so a side-effecting tool never runs twice across a crash.
     """
 
     def __init__(
@@ -399,15 +412,10 @@ class Agent(Generic[OutputT, DepsT]):
         max_handoffs: int = 10,
         max_visits: int = 3,
         hooks: HookManager | None = None,
-        checkpointer: Any = None,
+        checkpointer: Checkpointer | None = None,
     ) -> None:
         if checkpointer is not None:
-            raise FeatureNotBuiltError(
-                "checkpointer= is not built yet: durable, resumable runs arrive with Stage 4. Use session= to continue "
-                "conversations across restarts today.",
-                feature="checkpointer",
-                stage="Stage 4",
-            )
+            ensure_implements(checkpointer, Checkpointer, label="checkpointer")
 
         if not name or not name.strip():
             raise ValueError("An agent needs a name.")
@@ -471,6 +479,7 @@ class Agent(Generic[OutputT, DepsT]):
             if option in self.model_settings:
                 raise ValueError(f"'{option}' cannot be a model setting: the agent sets it ({self._where(option)}).")
 
+        self.checkpointer = checkpointer
         self._handoff_map()  # name clashes are reported now, not in the middle of a run
         self._check_tool_names()
 
@@ -512,6 +521,89 @@ class Agent(Generic[OutputT, DepsT]):
         stream = self._stream(input, session, deps, context, run_id, timeout, model_settings, _inherit_llm, streaming=False)
 
         return await stream.collect()
+
+    async def aresume(
+        self,
+        run_id: str,
+        approvals: Mapping[str, DecisionLike] | None = None,
+        *,
+        deps: DepsT | None = None,
+        timeout: float | None = None,
+        **model_settings: Any,
+    ) -> AgentResult[OutputT]:
+        """Continue a saved run: one that paused for approval, or one a crash or restart cut short.
+
+        Args:
+            run_id: The run (``result.run_id``, or the ``run_id=`` you gave ``run``).
+            approvals: For a paused run, a decision for every pending approval, by ``approval_id``: ``True`` or
+                ``"approved"``, ``False`` or ``"rejected"``, or an ``oq.ApprovalDecision`` (``"modified"`` runs the
+                tool with changed arguments). A declined call is not run; the model is told.
+            deps: Your objects for this part of the run (they are not saved).
+
+        Raises:
+            RunNotFoundError: The checkpointer has no such run.
+            RunStateError: The run already completed or failed, or belongs to another agent.
+            ApprovalNotFoundError: A pending approval has no decision, or a decision names no pending approval.
+        """
+        if self.checkpointer is None:
+            raise ConfigurationError(f"Agent '{self.name}' has no checkpointer, so it has no saved runs to resume.")
+
+        checkpoint = await self.checkpointer.get(run_id)
+
+        if checkpoint is None:
+            raise RunNotFoundError(f"No saved run '{run_id}' in {self.checkpointer!r}.", run_id=run_id)
+
+        saved = SavedRun.from_checkpoint(checkpoint)
+
+        if saved.agent != self.name:
+            raise RunStateError(f"Run '{run_id}' belongs to agent '{saved.agent}', not '{self.name}'.", run_id=run_id, status=saved.status)
+
+        if saved.status in ("completed", "failed"):
+            raise RunStateError(run_id=run_id, status=saved.status, expected=("paused", "running"))
+
+        given = dict(approvals or {})
+        waiting = {item.approval_id: item for item in saved.pending}
+        missing = [f"{key} ({item.tool_name})" for key, item in waiting.items() if key not in given]
+        unknown = [key for key in given if key not in waiting]
+
+        if missing:
+            raise ApprovalNotFoundError(f"Run '{run_id}' waits for a decision on: {', '.join(missing)}.", run_id=run_id, approval_id=missing[0].split(" ")[0])
+
+        if unknown:
+            raise ApprovalNotFoundError(f"Run '{run_id}' has no pending approval {unknown[0]!r}.", run_id=run_id, approval_id=unknown[0])
+
+        options = RunOptions(
+            session=saved.session_id, deps=deps, run_id=run_id, timeout=timeout, model_settings=model_settings,
+            resume=Resume(saved, {key: decision_of(value) for key, value in given.items()}),
+        )
+        state = RunState()
+
+        stream: AgentStream[OutputT] = AgentStream(execute(self, None, options, state, streaming=False), state)
+
+        return await stream.collect()
+
+    def resume(
+        self,
+        run_id: str,
+        approvals: Mapping[str, DecisionLike] | None = None,
+        *,
+        deps: DepsT | None = None,
+        timeout: float | None = None,
+        **model_settings: Any,
+    ) -> AgentResult[OutputT]:
+        """Synchronous ``aresume``."""
+        return run_sync(self.aresume(run_id, approvals, deps=deps, timeout=timeout, **model_settings))
+
+    async def aruns(self, *, status: RunStatus | None = None, limit: int = 100) -> list[RunInfo]:
+        """This agent's saved runs, newest first (``status="paused"``: waiting for a person)."""
+        if self.checkpointer is None:
+            return []
+
+        return [run for run in await list_runs(self.checkpointer, status=status, limit=limit) if run.agent == self.name]
+
+    def runs(self, *, status: RunStatus | None = None, limit: int = 100) -> list[RunInfo]:
+        """Synchronous ``aruns``."""
+        return run_sync(self.aruns(status=status, limit=limit))
 
     def run(
         self,

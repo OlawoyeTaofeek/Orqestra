@@ -18,6 +18,7 @@ from orqestra.storage.redis import (
 )
 from orqestra.storage.sqlite import (
     SQLiteBudgetStore,
+    SQLiteCheckpointer,
     SQLiteIdempotencyStore,
     SQLiteSessionStore,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "PostgresSessionStore",
     "RedisSessionStore",
     "SQLiteBudgetStore",
+    "SQLiteCheckpointer",
     "SQLiteIdempotencyStore",
     "SQLiteSessionStore",
     "budget_fits",

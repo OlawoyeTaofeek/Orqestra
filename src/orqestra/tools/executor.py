@@ -53,6 +53,7 @@ from orqestra.core.context import RunContext, SideEffect, ToolCallContext, curre
 from orqestra.core.errors import (
     AgentTimeoutError,
     ApprovalError,
+    ApprovalDeferred,
     ApprovalExpiredError,
     BudgetExceededError,
     CompensationError,
@@ -126,6 +127,7 @@ class ToolExecution:
         error: The exception behind an error result, if any.
         approval: The human's decision, if one was needed.
         ends_run: The tool declares ``ends_run`` and succeeded, so the run ends with this result.
+        deferred: The call waits for a human's decision (the run pauses); it did not run.
     """
 
     call: ToolCall
@@ -136,6 +138,7 @@ class ToolExecution:
     error: BaseException | None = None
     approval: ApprovalDecision | None = None
     ends_run: bool = False
+    deferred: ApprovalRequested | None = None
 
     @property
     def is_error(self) -> bool:
@@ -200,6 +203,7 @@ class ToolExecutor:
         backoff: float = 2.0,
         idempotency: IdempotencyStore | None = None,
         claim_lease: float = 300.0,
+        defer_approvals: bool = False,
     ) -> None:
         if max_parallel < 1:
             raise ValueError("max_parallel must be at least 1.")
@@ -219,6 +223,7 @@ class ToolExecutor:
         self.hooks = hooks
         self.guards: list[ToolGuard] = list(guards)
         self.approvals = approvals
+        self.defer_approvals = defer_approvals  # with no handler (or one raising ApprovalDeferred), pause instead of refusing
         self.default_timeout = default_timeout
         self.default_max_result_chars = default_max_result_chars
         self.max_parallel = max_parallel
@@ -233,7 +238,13 @@ class ToolExecutor:
         return list(self.tools.specs())
 
     async def execute(
-        self, call: ToolCall, context: RunContext | None = None, *, occurrence: int = 0
+        self,
+        call: ToolCall,
+        context: RunContext | None = None,
+        *,
+        occurrence: int = 0,
+        decision: ApprovalDecision | None = None,
+        approval_id: str | None = None,
     ) -> ToolExecution:
         """Run one tool call and return its outcome.
 
@@ -241,6 +252,8 @@ class ToolExecutor:
             call: What the model asked for.
             context: The run. Without one, a throwaway context is used (no events are observed).
             occurrence: Distinguishes identical calls in one step (for the idempotency key).
+            decision: A human's decision already made for this call (a paused run being resumed); it is used
+                instead of asking again. ``approval_id`` is the request it answers.
 
         Raises:
             OperationCancelledError, AgentTimeoutError, BudgetExceededError: The run must stop.
@@ -248,10 +261,11 @@ class ToolExecutor:
             ToolOutcomeUnknownError: A side-effecting tool may or may not have acted, and its check could not tell.
             ApprovalError, HookError, GuardrailViolationError: See the module docstring.
         """
-        ctx = context if context is not None else RunContext()
+        # Each call is its own span (a child of the step), so its events, and any agent the tool runs, sit under it.
+        ctx = (context if context is not None else RunContext()).child()
 
         with ctx.activate():
-            return await self._execute(call, ctx, occurrence)
+            return await self._execute(call, ctx, occurrence, decided=decision, approval_id=approval_id)
 
     async def execute_many(self, calls: Sequence[ToolCall], context: RunContext | None = None) -> list[ToolExecution]:
         """Run the calls of one model turn; results come back in the same order.
@@ -296,7 +310,9 @@ class ToolExecutor:
         return [r for r in results if r is not None]
 
     # ============================================================== pipeline
-    async def _execute(self, call: ToolCall, ctx: RunContext, occurrence: int) -> ToolExecution:
+    async def _execute(
+        self, call: ToolCall, ctx: RunContext, occurrence: int, *, decided: ApprovalDecision | None = None, approval_id: str | None = None
+    ) -> ToolExecution:
         key = idempotency_key(ctx.run_id, call.name, call.arguments, step=ctx.step, occurrence=occurrence)
         ctx.emit(
             ToolRequested(
@@ -355,8 +371,23 @@ class ToolExecutor:
 
         # 4. Approval -------------------------------------------------------
         decision: ApprovalDecision | None = None
+        asks = decided is not None or force_approval is not None or policy.requires_approval(call.arguments)
 
-        if force_approval is not None or policy.requires_approval(call.arguments):
+        if asks and (invalid := _invalid_arguments(tool, call)) is not None:  # never ask a person about a call that cannot run
+            return self._rejected(ctx, call, invalid)
+
+        if decided is not None:  # decided while the run was paused
+            ctx.emit(ApprovalResolved(approval_id=approval_id or "", decision=decided.decision, decided_by=decided.decided_by, reason=decided.reason))
+
+            if decided.decision == "rejected":
+                why = f" Reason: {decided.reason}" if decided.reason else ""
+                error = ToolPermissionDeniedError(f"A human declined to run '{call.name}'.{why}", tool_name=call.name)
+
+                return self._rejected(ctx, call, error, approval=decided)
+
+            decision = decided
+            call = _apply_decision(call, decision)
+        elif force_approval is not None or policy.requires_approval(call.arguments):
             outcome = await self._approve(ctx, call, force_approval)
 
             if isinstance(outcome, ToolExecution):
@@ -364,6 +395,9 @@ class ToolExecutor:
 
             decision = outcome
             call = _apply_decision(call, decision)
+
+        if decision is not None and decision.decision == "modified" and (invalid := _invalid_arguments(tool, call)) is not None:
+            return self._rejected(ctx, call, invalid, approval=decision)  # the person's change is checked like the model's
 
         # 5. Run -----------------------------------------------------------
         tool_ctx = ctx.tool_context(call, attempt=1, occurrence=occurrence, key=_business_key(policy, call))
@@ -386,6 +420,11 @@ class ToolExecutor:
             reason=reason or f"'{call.name}' requires approval.",
         )
 
+        if self.approvals is None and self.defer_approvals:
+            ctx.emit(request)
+
+            return self._deferred(call, request)
+
         if self.approvals is None:
             ctx.emit(request)
             ctx.emit(ApprovalResolved(approval_id=approval_id, decision="rejected", decided_by="orqestra", reason="No approval handler is configured."))
@@ -399,6 +438,17 @@ class ToolExecutor:
 
         try:
             decision = await self.approvals.request(request)
+        except ApprovalDeferred:
+            if not self.defer_approvals:
+                ctx.emit(ApprovalResolved(approval_id=approval_id, decision="rejected", decided_by="orqestra", reason="Deferred, but this run cannot pause."))
+                error = ToolPermissionDeniedError(
+                    f"Approval for '{call.name}' was deferred, but this run cannot pause (give the agent a checkpointer), so it was not run.",
+                    tool_name=call.name,
+                )
+
+                return self._rejected(ctx, call, error)
+
+            return self._deferred(call, request)
         except ApprovalExpiredError:
             ctx.emit(ApprovalResolved(approval_id=approval_id, decision="expired", decided_by="orqestra", reason="Timed out."))
             error = ToolPermissionDeniedError(f"Approval for '{call.name}' expired, so it was not run.", tool_name=call.name)
@@ -682,9 +732,12 @@ class ToolExecutor:
         timeout = policy_timeout if policy_timeout is not None else self.default_timeout
         remaining = ctx.remaining_seconds()
 
+        own = timeout
+
         if remaining is not None:
             timeout = remaining if timeout is None else min(timeout, remaining)
 
+        run_limited = remaining is not None and (own is None or remaining <= own)  # the run's deadline sets the wait
         work = asyncio.ensure_future(tool.invoke(call.arguments, tool_ctx))
         cancelled = asyncio.ensure_future(ctx.cancel.wait())
 
@@ -711,6 +764,9 @@ class ToolExecutor:
             ctx.cancel.raise_if_cancelled()
 
         ctx.check()  # the run's own deadline expired: AgentTimeoutError
+
+        if run_limited:  # the wait can end a few ms before the clock shows the deadline passed (timer resolution)
+            raise AgentTimeoutError(timeout=ctx.timeout)
 
         raise ToolTimeoutError(
             f"Tool '{call.name}' timed out after {timeout:g} seconds.", tool_name=call.name, timeout=timeout
@@ -780,6 +836,12 @@ class ToolExecutor:
 
         return ToolExecution(call, result, duration, 0, True)
 
+    def _deferred(self, call: ToolCall, request: ApprovalRequested) -> ToolExecution:
+        """The call waits for a decision; the run pauses. Nothing ran."""
+        result = ToolResult.from_value(call.id, f"Waiting for a human to approve '{call.name}'.", max_chars=self.default_max_result_chars)
+
+        return ToolExecution(call, result, deferred=request)
+
     def _rejected(
         self, ctx: RunContext, call: ToolCall, error: ToolError, *, approval: ApprovalDecision | None = None
     ) -> ToolExecution:
@@ -793,6 +855,21 @@ class ToolExecutor:
 # ============================================================================
 # HELPERS
 # ============================================================================
+
+
+def _invalid_arguments(tool: Any, call: ToolCall) -> ToolArgumentsError | None:
+    """The schema's verdict on the call's arguments, for tools that have a schema (function tools); else ``None``."""
+    validate = getattr(getattr(tool, "schema", None), "validate", None)
+
+    if not callable(validate):
+        return None
+
+    try:
+        validate(call.arguments)
+    except ToolArgumentsError as exc:
+        return exc
+
+    return None
 
 
 def _business_key(policy: ToolPolicy, call: ToolCall) -> str | None:

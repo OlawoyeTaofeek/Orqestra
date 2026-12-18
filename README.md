@@ -142,6 +142,7 @@ print(answer.provider, answer.route_reason)
 |---|---|
 | [Quickstart](docs/quickstart.md) | your first answer in a few minutes |
 | [`examples/`](examples) | ten programs you can run; 09 is a travel-weather assistant and 10 a research desk (three agents, live sources, a cited report) |
+| [`apps/insight_desk`](apps/insight_desk) | a complete application: three agents answer questions about African countries from real data, compute in a Docker sandbox, wait for a person to approve, and store every trace; Streamlit UI |
 | [`notebooks/orqestra_learn.ipynb`](notebooks/orqestra_learn.ipynb) | 24 lessons, from a first call to a full shop assistant, on real models |
 | [Providers](docs/providers.md) | every provider, its key and its status |
 | [Settings file](docs/guides/yaml_config.md) | models, routing and limits in `llm.yml` |

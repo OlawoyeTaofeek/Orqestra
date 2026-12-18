@@ -7,6 +7,28 @@ every such change is listed here.
 ## [Unreleased]
 
 ### Added
+- Stored traces: `oq.observability.trace(agent, sink)` turns events into spans (agent, model call, tool call) with
+  exact nesting, and masks secrets by key name and by shape before storing. Sinks: `SQLiteTraceStore` (offline) and
+  `OTLPExporter` (OTLP/HTTP JSON with OpenTelemetry GenAI and OpenInference attributes; presets `langsmith()`,
+  `arize()`, `phoenix()`). With no sink, `settings.telemetry` decides. Export runs on a background thread, never
+  blocks or breaks a run, and drops (and counts) spans when it falls behind.
+- `orqestra traces list` and `orqestra traces show ID` (the `orqestra` command).
+- Durable runs: `Agent(checkpointer=...)` saves the run after every tool round. An approval with no handler pauses the
+  run (`result.paused`, `result.pending_approvals`); `agent.resume(run_id, {approval_id: decision})` continues it,
+  in another process if needed. `agent.runs(status=...)` lists saved runs. `oq.stores.SQLiteCheckpointer`.
+  `ApprovalDeferred`: an approval handler raises it to pause instead of answering.
+- `oq.toolkit.run_python`: runs model-written Python in a Docker sandbox (no network, read-only filesystem, non-root,
+  memory, CPU, process and time limits; input files in, created files out). `backend="subprocess"` only when asked
+  for; `docker_available()`.
+- MCP protocol 2026-07-28: `server/discover`, `_meta` on every request, the new HTTP headers, no session. The client
+  tries it first and falls back to `initialize`; `oq.mcp.stdio(..., protocol="auto" | "modern" | "legacy")`;
+  `MCPServer.protocol_version`.
+- `run_python(files=folder)`: the folder is read again before every run, so files another tool saved earlier in the
+  run are there. `TraceSummary.run_id` and `SQLiteTraceStore.traces(run_id=...)` (a resumed run has one trace per part).
+- `apps/insight_desk`: a complete application on the SDK (three agents, real data, Docker sandbox, durable approval,
+  traces, a Streamlit UI and a terminal runner), with offline tests.
+- `web_search` backend `wikipedia` (any language); `auto` now prefers `SEARXNG_URL` to DuckDuckGo and falls back to
+  Wikipedia when DuckDuckGo refuses.
 - `oq.observability.ConsoleView`: a live terminal view of a run, drawn with `rich`. It shows:
   - each agent and which agent asked it;
   - each model call with its streamed text, time, tokens and cost ("cost unknown" for unpriced models);
@@ -17,8 +39,7 @@ every such change is listed here.
   - a per-agent table at the end.
 
   Use `with ConsoleView(llm): ...`. A drawing failure never breaks the run.
-- `oq.observability.Exporter` and `watch(target, exporter)`: the seam that trace exporters (OpenTelemetry, LangSmith,
-  Arize; planned) will use.
+- `oq.observability.Exporter` and `watch(target, exporter)`: the seam the trace exporters use.
 - `LLMTextDelta` (`llm.text.delta`): streamed model text on the event bus. It is opt-in:
   - it reaches only subscribers that name it exactly, never wildcard recorders;
   - it is emitted only while one is subscribed (`EventBus.asks_for`);
@@ -121,6 +142,12 @@ every such change is listed here.
 - Examples, a quickstart, a provider guide and a 24-lesson notebook.
 
 ### Changed
+- A tool call that needs approval is checked against the tool's schema first: a call that could not run goes back to
+  the model to fix, and nobody is asked to approve it. Arguments changed by the approver are checked the same way.
+- Every tool call runs in its own child span, and an agent used as a tool reports `StepStarted` / `StepCompleted`
+  (`step_type="agent"`), so traces nest exactly.
+- `Agent(checkpointer=...)` is accepted (it raised `FeatureNotBuiltError` before); an object that is not a
+  `Checkpointer` raises `ConfigurationError`.
 - A typed answer that does not fit its type inside `ToolLoop` gets one more try by default (`output_retries=1`)
   instead of raising at once. `StructuredOutputError` now names the fields that failed and carries the `response`.
 - The top level of `orqestra` adds `Agent`, `AgentResult`, `History` and `handoff` (49 names).
@@ -137,6 +164,9 @@ every such change is listed here.
   place until version 0.2.
 
 ### Fixed
+- Resuming a run where the approved call was an `ends_run` tool asked the model again; that call's result is now the
+  answer.
+- A tool call that hit the run's deadline could report a plain tool timeout instead of `AgentTimeoutError`.
 - `arxiv` waits once when arXiv says it is busy (HTTP 429/503), instead of failing at once.
 - The toolkit's HTTP `User-Agent` named the project's repository and its owner's account; it is now a generic label
   that identifies nobody.

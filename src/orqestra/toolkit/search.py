@@ -5,8 +5,9 @@
     tools=[oq.toolkit.web_search(backend="duckduckgo")]              # no key, no cost, but often refuses automated use
 
 DuckDuckGo has no search API: its results page refuses automated readers on many networks (it answered every request
-with a bot check when this was written, 2026-12-18). It is tried only when no keyed service is configured, and its
-refusal tells the model and you what to set up instead.
+with a bot check, HTTP 202, when this was written, 2026-12-18). So ``auto`` tries, in order: a keyed service (Tavily,
+Exa, Brave, Firecrawl), your SearXNG server (``SEARXNG_URL``), DuckDuckGo, and when DuckDuckGo refuses, Wikipedia's
+search API (keyless and reliable, but encyclopedia articles only; each hit says ``source="wikipedia"``).
 
 Results are ``SearchHit`` objects (title, url, snippet, published, source), shown to the model as untrusted content and
 kept as the run's citations. A backend is any object with ``name``, ``cost_per_search`` and an async ``search`` method,
@@ -478,14 +479,84 @@ def _plain(text: str) -> str:
 _KEYED: tuple[type[_Service], ...] = (Tavily, Exa, Brave, Firecrawl)
 
 
+class Wikipedia:
+    """Wikipedia's own search API: no key, no cost, works where DuckDuckGo refuses; articles only, not the open web.
+
+    Args:
+        language: The Wikipedia to search: ``"en"``, ``"sw"`` (Swahili), ``"yo"`` (Yoruba), ``"ha"``, ``"ig"``,
+            ``"am"``, ``"zu"``, ``"fr"``...
+    """
+
+    name = "wikipedia"
+    cost_per_search: float | None = 0.0
+
+    def __init__(self, language: str = "en") -> None:
+        if not language.replace("-", "").isalpha():
+            raise ValueError(f"Not a Wikipedia language code: {language!r}")
+
+        self.language = language
+
+    async def search(self, http: httpx.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
+        params: dict[str, str | int] = {"action": "query", "list": "search", "srsearch": query, "format": "json", "srlimit": max(1, min(max_results, 20)), "utf8": 1}
+        base = f"https://{self.language}.wikipedia.org"
+
+        try:
+            response = await http.get(f"{base}/w/api.php", params=params)
+        except httpx.HTTPError as exc:
+            raise SearchError(f"Wikipedia could not be reached ({type(exc).__name__}).") from exc
+
+        if response.status_code == 403:  # seen from some networks on 2026-12-18, for every httpx client
+            raise SearchError("Wikipedia refused this automated client (HTTP 403, robot policy https://w.wiki/4wJS).")
+
+        if response.status_code != 200:
+            raise SearchError(f"Wikipedia search failed (HTTP {response.status_code}).")
+
+        found = (response.json().get("query") or {}).get("search") or []
+
+        return [
+            SearchHit(
+                title=item["title"],
+                url=f"{base}/wiki/" + item["title"].replace(" ", "_"),
+                snippet=" ".join(_tagless(item.get("snippet") or "").split()),
+                published=item.get("timestamp"),
+                source=self.name,
+            )
+            for item in found
+            if isinstance(item, dict) and item.get("title")
+        ][:max_results]
+
+    def __repr__(self) -> str:
+        return f"Wikipedia({self.language!r})"
+
+
+def _tagless(text: str) -> str:
+    """Wikipedia marks matches with <span class="searchmatch">."""
+    parser = _Text()
+    parser.feed(text)
+    parser.close()
+
+    return "".join(parser.parts)
+
+
+class _Text(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
 class Auto:
-    """The first service with a key (Tavily, Exa, Brave, Firecrawl; from ``llm.yml`` or the environment), otherwise
-    DuckDuckGo. Decided at each search, so setting a key later works, and importing the toolkit never needs one."""
+    """The first service with a key (Tavily, Exa, Brave, Firecrawl; from ``llm.yml`` or the environment), then your
+    SearXNG server if ``SEARXNG_URL`` is set, otherwise DuckDuckGo, and Wikipedia when DuckDuckGo refuses. Decided at
+    each search, so setting a key later works, and importing the toolkit never needs one."""
 
     name = "auto"
 
     def __init__(self) -> None:
         self._duckduckgo = DuckDuckGo()
+        self._wikipedia = Wikipedia()
 
     @property
     def cost_per_search(self) -> float | None:
@@ -495,7 +566,7 @@ class Auto:
 
     def pick(self) -> Any:
         """Looked up at every search (a key set or removed later counts; building one is cheap)."""
-        for kind in _KEYED:
+        for kind in (*_KEYED, SearXNG):
             try:
                 return kind()
             except ConfigurationError:
@@ -504,7 +575,18 @@ class Auto:
         return self._duckduckgo
 
     async def search(self, http: httpx.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
-        return list(await self.pick().search(http, query, max_results))
+        chosen = self.pick()
+
+        try:
+            return list(await chosen.search(http, query, max_results))
+        except SearchError as refused:
+            if chosen is not self._duckduckgo:  # a configured service failed: say so rather than hide it
+                raise
+
+            try:  # DuckDuckGo refused (a bot check): articles are better than nothing
+                return await self._wikipedia.search(http, query, max_results)
+            except SearchError:
+                raise refused from None  # its message says what to set up
 
 
 _BACKENDS: dict[str, type[Any]] = {
@@ -515,6 +597,7 @@ _BACKENDS: dict[str, type[Any]] = {
     "brave": Brave,
     "firecrawl": Firecrawl,
     "searxng": SearXNG,
+    "wikipedia": Wikipedia,
 }
 
 
@@ -594,10 +677,13 @@ def _make(
                 cost = engine.cost_per_search
             else:
                 try:
-                    hits = await engine.search(http, query, count)
+                    hits = await (chosen.search(http, query, count) if isinstance(chosen, Auto) and engine is chosen._duckduckgo else engine.search(http, query, count))
                 except SearchError as exc:
                     if isinstance(chosen, Auto):
-                        raise SearchError(f"{exc} No search service is configured: set TAVILY_API_KEY (free tier available).") from exc
+                        raise SearchError(
+                            f"{exc} No search service is configured: set TAVILY_API_KEY (free tier available), or "
+                            "SEARXNG_URL for your own server."
+                        ) from exc
 
                     raise
 

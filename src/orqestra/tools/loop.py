@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Iterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -48,6 +48,7 @@ from orqestra.core.events import (
     RunCancelled,
     RunCompleted,
     RunFailed,
+    RunPaused,
     RunStarted,
     StepCompleted,
     StepFailed,
@@ -78,7 +79,7 @@ __all__ = [
     "run_tools",
 ]
 
-StopReason = Literal["final", "tool", "max_steps", "repeated_calls", "budget"]
+StopReason = Literal["final", "tool", "max_steps", "repeated_calls", "budget", "paused"]
 """Why a ``ToolLoop`` ended: the model answered (``final``), a tool declared ``ends_run`` succeeded (``tool``), or
 which limit stopped it."""
 
@@ -170,12 +171,15 @@ class ToolLoopResult:
         stop_reason: ``final`` when the model answered, ``tool`` when an ``ends_run`` tool ended it, else the limit
             that stopped the run.
         run_id: The run these steps belong to (the id on every event).
+        pending: With ``stop_reason="paused"``: the calls waiting for a human's decision (``execution.deferred``).
+            ``messages`` then ends with the model's tool calls and the results of the calls that did run.
     """
 
     messages: list[Message]
     steps: tuple[ToolLoopStep, ...]
     stop_reason: StopReason
     run_id: str
+    pending: tuple[ToolExecution, ...] = ()
 
     @property
     def response(self) -> ChatResponse:
@@ -346,6 +350,7 @@ class _State:
         self.last_results: tuple[str, ...] = ()
         self.repeats = 0
         self.output_retries = 0
+        self.pending: list[ToolExecution] = []
 
     def seen(self, calls: tuple[str, ...], executions: Sequence[ToolExecution]) -> None:
         """Count rounds in a row that made the same calls and got the same results."""
@@ -402,6 +407,7 @@ class ToolLoop:
         undo_on_failure: bool = False,
         output_retries: int = 1,
         hosted: Sequence[ToolSpec] = (),
+        on_round: Callable[[list[Message]], Awaitable[None]] | None = None,
     ) -> None:
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1.")
@@ -433,6 +439,7 @@ class ToolLoop:
 
         self.llm = llm
         self.hosted = list(hosted)  # declared to the model, run by its provider (oq.hosted)
+        self.on_round = on_round  # called with the messages after every finished round (durable runs save here)
         self.system = system
         self.max_steps = max_steps
         self.max_cost_usd = max_cost_usd
@@ -497,7 +504,7 @@ class ToolLoop:
         hooks = self.llm.hooks
         began = ctx.clock.monotonic()
 
-        def emit(event: RunStarted | RunCompleted | RunFailed | RunCancelled) -> None:
+        def emit(event: RunStarted | RunCompleted | RunFailed | RunCancelled | RunPaused) -> None:
             if owned:
                 ctx.emit(event)
 
@@ -543,6 +550,10 @@ class ToolLoop:
             emit(RunCancelled(reason="The run was stopped before it finished."))
 
             raise
+
+        if result.stop_reason == "paused":
+            emit(RunPaused(reason="Waiting for approval.", approval_id=result.pending[0].deferred.approval_id if result.pending[0].deferred else None))
+            return
 
         emit(
             RunCompleted(
@@ -618,10 +629,13 @@ class ToolLoop:
 
                 if reason is None:
                     executions = await self.executor.execute_many(calls, ctx)
-                    state.messages.extend(execution.message for execution in executions)
+                    state.messages.extend(execution.message for execution in executions if execution.deferred is None)
                     state.seen(signature, executions)
+                    state.pending = [execution for execution in executions if execution.deferred is not None]
 
-                    if any(execution.ends_run for execution in executions):
+                    if state.pending:
+                        reason = "paused"  # a call waits for a human: stop here, the caller saves and resumes later
+                    elif any(execution.ends_run for execution in executions):
                         reason = "tool"
             except Exception as exc:
                 ctx.emit(StepFailed(step_type="llm", name="tool_loop", error=ErrorInfo.from_exception(exc), duration_ms=_since(ctx, began)))
@@ -631,11 +645,14 @@ class ToolLoop:
             state.steps.append(ToolLoopStep(number, response, tuple(executions)))
             ctx.emit(StepCompleted(step_type="llm", name="tool_loop", duration_ms=_since(ctx, began)))
 
+            if self.on_round is not None and reason != "paused":
+                await self.on_round(list(state.messages))
+
             for execution in executions:
                 yield execution
 
             if reason is not None:
-                self._stop(ctx, state, reason, () if reason == "tool" else calls)  # an ends_run step ran its calls
+                self._stop(ctx, state, reason, () if reason in ("tool", "paused") else calls)  # these steps ran their calls
                 return
 
     # ================================================================ limits
@@ -679,7 +696,7 @@ class ToolLoop:
 
     def _stop(self, ctx: RunContext, state: _State, reason: StopReason, pending: Sequence[ToolCall]) -> None:
         """End the run: store the result, or raise when a limit was reached and ``on_limit="raise"``."""
-        if reason not in ("final", "tool") and self.on_limit == "raise":
+        if reason not in ("final", "tool", "paused") and self.on_limit == "raise":
             if reason == "budget" and ctx.budget is not None:
                 ctx.budget.check()  # raises BudgetExceededError, naming the limit
 
@@ -693,7 +710,7 @@ class ToolLoop:
                 note = ToolResult.error(call.id, f"Not run: the run stopped at its limit ({reason}).")
                 state.messages.append(note.to_message(name=call.name))
 
-        state.result = ToolLoopResult(list(state.messages), tuple(state.steps), reason, ctx.run_id)
+        state.result = ToolLoopResult(list(state.messages), tuple(state.steps), reason, ctx.run_id, tuple(state.pending))
 
     def __repr__(self) -> str:
         return f"ToolLoop({self.llm!r}, tools={self.executor.tools.names()}, max_steps={self.max_steps})"

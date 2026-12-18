@@ -29,10 +29,10 @@ from typing import Any
 from orqestra.core.errors import SessionConflictError, StorageConnectionError, StorageError
 from orqestra.core.ids import new_id
 from orqestra.core.messages import Message, message_to_dict, messages_from_dicts
-from orqestra.core.protocols import IdempotencyRecord, SessionRecord
+from orqestra.core.protocols import Checkpoint, IdempotencyRecord, SessionRecord
 from orqestra.core.stores import budget_fits
 
-__all__ = ["SQLiteBudgetStore", "SQLiteIdempotencyStore", "SQLiteSessionStore"]
+__all__ = ["SQLiteBudgetStore", "SQLiteCheckpointer", "SQLiteIdempotencyStore", "SQLiteSessionStore"]
 
 
 class _Database:
@@ -434,3 +434,106 @@ class SQLiteSessionStore:
 
     def __repr__(self) -> str:
         return f"SQLiteSessionStore({self.path!r})"
+
+
+_CHECKPOINT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS checkpoints (
+    thread_id TEXT NOT NULL,
+    checkpoint_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    run_id TEXT,
+    step INTEGER NOT NULL,
+    parent_id TEXT,
+    created_at TEXT NOT NULL,
+    state TEXT NOT NULL,
+    PRIMARY KEY (thread_id, checkpoint_id)
+);
+CREATE INDEX IF NOT EXISTS checkpoints_latest ON checkpoints (thread_id, position);
+"""
+
+
+class SQLiteCheckpointer:
+    """A ``Checkpointer`` in a SQLite file: runs that survive a crash or a restart, and pause for days.
+
+    >>> agent = oq.Agent(model, tools=[pay], checkpointer=oq.stores.SQLiteCheckpointer("runs.db"))
+
+    Every checkpoint is kept (``history``); ``get`` returns a thread's latest. Writes are durable when they return
+    (``synchronous=FULL``).
+
+    Args:
+        path: The database file (created if missing). Can be the same file as the other SQLite stores.
+        timeout: Seconds to wait for another process's write before failing.
+    """
+
+    def __init__(self, path: str | os.PathLike[str], *, timeout: float = 30.0) -> None:
+        self._db = _Database(path, timeout=timeout, schema=_CHECKPOINT_SCHEMA)
+
+    @property
+    def path(self) -> str:
+        return self._db.path
+
+    async def put(self, checkpoint: Checkpoint) -> None:
+        await asyncio.to_thread(self._put, checkpoint)
+
+    def _put(self, checkpoint: Checkpoint) -> None:
+        state = json.dumps(checkpoint.state, ensure_ascii=False, default=str)
+
+        with self._db.transaction("put") as db:
+            row = db.execute("SELECT position FROM checkpoints WHERE thread_id = ? AND checkpoint_id = ?", (checkpoint.thread_id, checkpoint.id)).fetchone()
+            position = row[0] if row is not None else db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM checkpoints WHERE thread_id = ?", (checkpoint.thread_id,)).fetchone()[0]
+            db.execute(
+                "INSERT OR REPLACE INTO checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (checkpoint.thread_id, checkpoint.id, position, checkpoint.run_id, checkpoint.step, checkpoint.parent_id, checkpoint.created_at.isoformat(), state),
+            )
+
+    async def get(self, thread_id: str, checkpoint_id: str | None = None) -> Checkpoint | None:
+        return await asyncio.to_thread(self._get, thread_id, checkpoint_id)
+
+    def _get(self, thread_id: str, checkpoint_id: str | None) -> Checkpoint | None:
+        if checkpoint_id is None:
+            rows = self._db.read(f"SELECT {_CHECKPOINT_COLUMNS} FROM checkpoints WHERE thread_id = ? ORDER BY position DESC LIMIT 1", (thread_id,))
+        else:
+            rows = self._db.read(f"SELECT {_CHECKPOINT_COLUMNS} FROM checkpoints WHERE thread_id = ? AND checkpoint_id = ?", (thread_id, checkpoint_id))
+
+        return _checkpoint(rows[0]) if rows else None
+
+    async def history(self, thread_id: str, *, limit: int | None = None) -> list[Checkpoint]:
+        sql = f"SELECT {_CHECKPOINT_COLUMNS} FROM checkpoints WHERE thread_id = ? ORDER BY position DESC"
+        rows = await asyncio.to_thread(self._db.read, sql + (f" LIMIT {int(limit)}" if limit is not None else ""), (thread_id,))
+
+        return [_checkpoint(row) for row in rows]
+
+    async def threads(self, *, limit: int = 100) -> list[Checkpoint]:
+        """The latest checkpoint of each thread, most recently saved first."""
+        sql = f"""
+            SELECT {_CHECKPOINT_COLUMNS} FROM checkpoints AS c
+            WHERE position = (SELECT MAX(position) FROM checkpoints WHERE thread_id = c.thread_id)
+            ORDER BY created_at DESC LIMIT ?
+        """
+        rows = await asyncio.to_thread(self._db.read, sql, (limit,))
+
+        return [_checkpoint(row) for row in rows]
+
+    async def delete(self, thread_id: str) -> None:
+        await asyncio.to_thread(self._delete, thread_id)
+
+    def _delete(self, thread_id: str) -> None:
+        with self._db.transaction("delete") as db:
+            db.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
+
+    def close(self) -> None:
+        """Close this process's connections (they reopen if the store is used again)."""
+        self._db.close()
+
+    def __repr__(self) -> str:
+        return f"SQLiteCheckpointer({self.path!r})"
+
+
+_CHECKPOINT_COLUMNS = "checkpoint_id, thread_id, run_id, step, state, parent_id, created_at"
+
+
+def _checkpoint(row: tuple[Any, ...]) -> Checkpoint:
+    return Checkpoint(
+        id=row[0], thread_id=row[1], run_id=row[2], step=row[3], state=json.loads(row[4]), parent_id=row[5],
+        created_at=datetime.fromisoformat(row[6]),
+    )

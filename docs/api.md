@@ -69,7 +69,7 @@ oq.errors.RateLimitError           # everything else is in a module
 
 | Module | What it is for | Names |
 |---|---|---|
-| [`oq.errors`](#oqerrors) | Every error Orqestra raises, and how provider failures are turned into them. | 136 |
+| [`oq.errors`](#oqerrors) | Every error Orqestra raises, and how provider failures are turned into them. | 137 |
 | [`oq.testing`](#oqtesting) | Test without a network, a key or a bill. | 3 |
 | [`oq.messages`](#oqmessages) | Messages and the parts inside them: text, images, files, tool calls. | 62 |
 | [`oq.types`](#oqtypes) | Requests, responses, usage and the options a call takes. | 27 |
@@ -83,18 +83,18 @@ oq.errors.RateLimitError           # everything else is in a module
 | [`oq.media`](#oqmedia) | Embeddings, images, speech, transcription and video. | 22 |
 | [`oq.providers`](#oqproviders) | The adapters that talk to each AI company, and how to add one. | 25 |
 | [`oq.serialization`](#oqserialization) | Saving and loading Orqestra objects, redaction and ids. | 36 |
-| [`oq.stores`](#oqstores) | Where budgets, side-effect records, conversations and checkpoints are kept. | 10 |
+| [`oq.stores`](#oqstores) | Where budgets, side-effect records, conversations and checkpoints are kept. | 11 |
 | [`oq.agents`](#oqagents) | Agents, teams of agents (handoffs, agents as tools), sessions and history. | 10 |
 | [`oq.mcp`](#oqmcp) | Model Context Protocol: any MCP server's tools in an agent. | 10 |
 | [`oq.tools`](#oqtools) | Tools, the tool loop, permission rules and tool schemas. | 50 |
-| [`oq.toolkit`](#oqtoolkit) | Ready-made tools: web search, pages, Wikipedia, arXiv, files, data, time, arithmetic, HTTP APIs, bundles. | 45 |
+| [`oq.toolkit`](#oqtoolkit) | Ready-made tools: web search, pages, Wikipedia, arXiv, files, data, time, arithmetic, HTTP APIs, bundles. | 47 |
 | [`oq.hosted`](#oqhosted) | Provider-hosted tools: web search, code execution and file search run by the model's own provider. | 5 |
 | [`oq.llm`](#oqllm) | The client and its stream objects. | 80 |
-| [`oq.observability`](#oqobservability) | See what a run is doing: a live terminal view, and the exporter interface traces will use. | 3 |
+| [`oq.observability`](#oqobservability) | See what a run is doing: a live terminal view, and the exporter interface traces will use. | 14 |
 
 ### `oq.errors`
 
-`APIConnectionError`, `APIError`, `APIStatusError`, `APITimeoutError`, `AccountDisabledError`, `AgentError`, `AgentNotFoundError`, `AgentTimeoutError`, `ApprovalError`, `ApprovalExpiredError`, `ApprovalNotFoundError`, `AuthenticationError`, `BadRequestError`, `BudgetExceededError`, `CapabilityMismatchError`, `ChunkingError`, `CircuitBreakerOpenError`, `ClassificationError`, `CollectionNotFoundError`, `CompensationError`, `ConfigFileError`, `ConfigResolutionError`, `ConfigurationError`, `ConfigurationReferenceCycleError`, `ConfigurationReferenceError`, `ConflictError`, `ContentFilterError`, `ContentPolicyViolationError`, `ContextLengthExceededError`, `ContextWindowExceededError`, `ConversationError`, `CredentialsExpiredError`, `Denied`, `DimensionMismatchError`, `DocumentTooLargeError`, `EmbeddingError`, `EmptyDocumentError`, `EncryptedDocumentError`, `EnvironmentVariableMissingError`, `ExporterError`, `ExpressionError`, `ExtractionError`, `FallbackExhaustedError`, `Fatal`, `FeatureNotBuiltError`, `FlowError`, `FlowStepError`, `FlowValidationError`, `GuardrailViolationError`, `HandoffError`, `HookError`, `IndexingError`, `IngestionError`, `InternalServerError`, `InvalidMessageError`, `InvalidModelReferenceError`, `InvalidRequestError`, `InvalidResponseError`, `LoopDetectedError`, `MCPAuthenticationError`, `MCPConnectionError`, `MCPError`, `MCPProtocolError`, `MCPServerNotFoundError`, `MCPTimeoutError`, `MaxIterationsExceededError`, `MaxStepsError`, `MissingCredentialsError`, `ModelDeprecatedError`, `ModelLoadingError`, `ModelNotFoundError`, `NotFoundError`, `OperationCancelledError`, `OrqestraError`, `OutputTruncatedError`, `OverloadedError`, `PROVIDER_ERROR_CODES`, `ParsingError`, `PayloadTooLargeError`, `PermissionDeniedError`, `PricingUnavailableError`, `ProviderAPIError`, `ProviderAlreadyRegisteredError`, `ProviderConnectionError`, `ProviderError`, `ProviderNotInstalledError`, `ProviderServerError`, `ProviderTimeoutError`, `QuotaExceededError`, `RateLimitError`, `RegionNotSupportedError`, `RequestTooLargeError`, `RerankError`, `RetrievalError`, `RetryExhaustedError`, `RoutingError`, `RunError`, `RunNotFoundError`, `RunStateError`, `SchemaVersionError`, `SecretInConfigError`, `SerializationError`, `ServerError`, `ServiceUnavailableError`, `SessionConflictError`, `StorageConnectionError`, `StorageError`, `StreamError`, `StreamInterruptedError`, `StreamTimeoutError`, `StructuredOutputError`, `ToolArgumentsError`, `ToolDefinitionError`, `ToolError`, `ToolExecutionError`, `ToolFatalError`, `ToolNotFoundError`, `ToolOutcomeUnknownError`, `ToolPermissionDeniedError`, `ToolTimeoutError`, `UnknownProviderError`, `UnprocessableEntityError`, `UnsupportedFeatureError`, `UnsupportedFileTypeError`, `UnsupportedMediaError`, `UnsupportedParameterError`, `VectorStoreConnectionError`, `VectorStoreError`, `error_from_exception`, `error_from_response`, `error_from_status`, `is_fallback_eligible`, `is_retryable`, `parse_retry_after`, `register_error_code`, `retry_after_from_headers`
+`APIConnectionError`, `APIError`, `APIStatusError`, `APITimeoutError`, `AccountDisabledError`, `AgentError`, `AgentNotFoundError`, `AgentTimeoutError`, `ApprovalDeferred`, `ApprovalError`, `ApprovalExpiredError`, `ApprovalNotFoundError`, `AuthenticationError`, `BadRequestError`, `BudgetExceededError`, `CapabilityMismatchError`, `ChunkingError`, `CircuitBreakerOpenError`, `ClassificationError`, `CollectionNotFoundError`, `CompensationError`, `ConfigFileError`, `ConfigResolutionError`, `ConfigurationError`, `ConfigurationReferenceCycleError`, `ConfigurationReferenceError`, `ConflictError`, `ContentFilterError`, `ContentPolicyViolationError`, `ContextLengthExceededError`, `ContextWindowExceededError`, `ConversationError`, `CredentialsExpiredError`, `Denied`, `DimensionMismatchError`, `DocumentTooLargeError`, `EmbeddingError`, `EmptyDocumentError`, `EncryptedDocumentError`, `EnvironmentVariableMissingError`, `ExporterError`, `ExpressionError`, `ExtractionError`, `FallbackExhaustedError`, `Fatal`, `FeatureNotBuiltError`, `FlowError`, `FlowStepError`, `FlowValidationError`, `GuardrailViolationError`, `HandoffError`, `HookError`, `IndexingError`, `IngestionError`, `InternalServerError`, `InvalidMessageError`, `InvalidModelReferenceError`, `InvalidRequestError`, `InvalidResponseError`, `LoopDetectedError`, `MCPAuthenticationError`, `MCPConnectionError`, `MCPError`, `MCPProtocolError`, `MCPServerNotFoundError`, `MCPTimeoutError`, `MaxIterationsExceededError`, `MaxStepsError`, `MissingCredentialsError`, `ModelDeprecatedError`, `ModelLoadingError`, `ModelNotFoundError`, `NotFoundError`, `OperationCancelledError`, `OrqestraError`, `OutputTruncatedError`, `OverloadedError`, `PROVIDER_ERROR_CODES`, `ParsingError`, `PayloadTooLargeError`, `PermissionDeniedError`, `PricingUnavailableError`, `ProviderAPIError`, `ProviderAlreadyRegisteredError`, `ProviderConnectionError`, `ProviderError`, `ProviderNotInstalledError`, `ProviderServerError`, `ProviderTimeoutError`, `QuotaExceededError`, `RateLimitError`, `RegionNotSupportedError`, `RequestTooLargeError`, `RerankError`, `RetrievalError`, `RetryExhaustedError`, `RoutingError`, `RunError`, `RunNotFoundError`, `RunStateError`, `SchemaVersionError`, `SecretInConfigError`, `SerializationError`, `ServerError`, `ServiceUnavailableError`, `SessionConflictError`, `StorageConnectionError`, `StorageError`, `StreamError`, `StreamInterruptedError`, `StreamTimeoutError`, `StructuredOutputError`, `ToolArgumentsError`, `ToolDefinitionError`, `ToolError`, `ToolExecutionError`, `ToolFatalError`, `ToolNotFoundError`, `ToolOutcomeUnknownError`, `ToolPermissionDeniedError`, `ToolTimeoutError`, `UnknownProviderError`, `UnprocessableEntityError`, `UnsupportedFeatureError`, `UnsupportedFileTypeError`, `UnsupportedMediaError`, `UnsupportedParameterError`, `VectorStoreConnectionError`, `VectorStoreError`, `error_from_exception`, `error_from_response`, `error_from_status`, `is_fallback_eligible`, `is_retryable`, `parse_retry_after`, `register_error_code`, `retry_after_from_headers`
 
 ### `oq.testing`
 
@@ -150,7 +150,7 @@ oq.errors.RateLimitError           # everything else is in a module
 
 ### `oq.stores`
 
-`InMemoryBudgetStore`, `InMemoryCheckpointer`, `InMemoryIdempotencyStore`, `InMemorySessionStore`, `PostgresSessionStore`, `RedisSessionStore`, `SQLiteBudgetStore`, `SQLiteIdempotencyStore`, `SQLiteSessionStore`, `budget_fits`
+`InMemoryBudgetStore`, `InMemoryCheckpointer`, `InMemoryIdempotencyStore`, `InMemorySessionStore`, `PostgresSessionStore`, `RedisSessionStore`, `SQLiteBudgetStore`, `SQLiteCheckpointer`, `SQLiteIdempotencyStore`, `SQLiteSessionStore`, `budget_fits`
 
 ### `oq.agents`
 
@@ -166,7 +166,7 @@ oq.errors.RateLimitError           # everything else is in a module
 
 ### `oq.toolkit`
 
-`BlockedAddressError`, `Brave`, `CalculationError`, `ConfigurableTool`, `DuckDuckGo`, `Exa`, `FetchError`, `FileToolError`, `Firecrawl`, `NoOneToAskError`, `PER_USER`, `Paper`, `QueryError`, `SearXNG`, `SearchBackend`, `SearchError`, `SearchHit`, `ServiceError`, `Tavily`, `ToolBundle`, `all_safe`, `arxiv`, `ask_user`, `calculate`, `calculator`, `csv_query`, `current_time`, `edit_file`, `exa`, `files`, `finish`, `firecrawl`, `glob`, `grep`, `http_request`, `json_query`, `list_dir`, `query_json`, `read_file`, `read_page`, `tavily`, `transcribe`, `web_search`, `wikipedia`, `write_file`
+`BlockedAddressError`, `Brave`, `CalculationError`, `ConfigurableTool`, `DuckDuckGo`, `Exa`, `FetchError`, `FileToolError`, `Firecrawl`, `NoOneToAskError`, `PER_USER`, `Paper`, `QueryError`, `SearXNG`, `SearchBackend`, `SearchError`, `SearchHit`, `ServiceError`, `Tavily`, `ToolBundle`, `all_safe`, `arxiv`, `ask_user`, `calculate`, `calculator`, `csv_query`, `current_time`, `docker_available`, `edit_file`, `exa`, `files`, `finish`, `firecrawl`, `glob`, `grep`, `http_request`, `json_query`, `list_dir`, `query_json`, `read_file`, `read_page`, `run_python`, `tavily`, `transcribe`, `web_search`, `wikipedia`, `write_file`
 
 ### `oq.hosted`
 
@@ -178,4 +178,4 @@ oq.errors.RateLimitError           # everything else is in a module
 
 ### `oq.observability`
 
-`ConsoleView`, `Exporter`, `watch`
+`ConsoleView`, `Exporter`, `OTLPExporter`, `SQLiteTraceStore`, `Span`, `SpanBuilder`, `SpanEvent`, `SpanExporter`, `TraceSummary`, `Tracer`, `mask_secrets`, `scrub`, `trace`, `watch`

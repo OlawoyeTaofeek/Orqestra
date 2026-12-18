@@ -20,6 +20,7 @@ settings): your API keys are not handed to a third-party program unless you pass
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import itertools
 import json
@@ -42,6 +43,7 @@ from orqestra.core.errors import (
 )
 
 __all__ = [
+    "MODERN_PROTOCOL_VERSION",
     "PROTOCOL_VERSION",
     "SUPPORTED_PROTOCOL_VERSIONS",
     "HTTPTransport",
@@ -55,6 +57,17 @@ PROTOCOL_VERSION = "2025-06-18"
 
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"})
 """Versions this client accepts when a server answers with another one."""
+
+MODERN_PROTOCOL_VERSION = "2026-07-28"
+"""The stateless revision: no handshake and no sessions; every request carries its version and capabilities in
+``_meta``, found with ``server/discover``. Spec: https://modelcontextprotocol.io/specification/2026-07-28/changelog
+(read 2026-12-18; the pages do not say whether the revision is final or a release candidate)."""
+
+MODERN_PROTOCOL_VERSIONS = frozenset({MODERN_PROTOCOL_VERSION})
+
+_META = "io.modelcontextprotocol/"
+_MODERN_ERRORS = frozenset({-32020, -32021, -32022})  # header mismatch, missing capability, unsupported version
+_NAMED_METHODS = {"tools/call": "name", "resources/read": "uri", "prompts/get": "name"}  # sent as Mcp-Name too
 
 Message = dict[str, Any]
 Deliver = Callable[[Message], Awaitable[None]]
@@ -84,6 +97,7 @@ class Transport:
     """Moves JSON-RPC messages to and from one server. Subclasses: ``StdioTransport``, ``HTTPTransport``."""
 
     protocol_version: str | None = None
+    modern = False  # the 2026-07-28 revision: per-request headers over HTTP, no session
 
     async def open(self, deliver: Deliver, closed: Closed) -> None:
         """Start the connection. ``deliver`` receives every message from the server; ``closed`` is called once when
@@ -337,6 +351,8 @@ class HTTPTransport(Transport):
         self._deliver: Deliver | None = None
         self._closed: Closed | None = None
         self.session_id: str | None = None
+        # tools/call headers for arguments a 2026-07-28 tool marks with x-mcp-header, by tool name
+        self.parameter_headers: dict[str, Callable[[Mapping[str, Any]], dict[str, str]]] = {}
 
     async def open(self, deliver: Deliver, closed: Closed) -> None:
         self._deliver, self._closed = deliver, closed
@@ -347,13 +363,30 @@ class HTTPTransport(Transport):
             timeout = httpx.Timeout(connect=self._connect_timeout, read=None, write=30.0, pool=self._connect_timeout)
             self._client = httpx.AsyncClient(timeout=timeout, verify=system_trust(), follow_redirects=True)
 
-    def _request_headers(self) -> dict[str, str]:
+    def _request_headers(self, message: Message | None = None) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", **self.headers}
+        params = (message or {}).get("params") or {}
+        version = params.get("_meta", {}).get(_META + "protocolVersion") if isinstance(params, dict) else None
 
-        if self.session_id is not None:
+        if self.session_id is not None and version is None:
             headers["Mcp-Session-Id"] = self.session_id
 
-        if self.protocol_version is not None:
+        if version is not None:  # a 2026-07-28 request: the headers mirror the body (the server checks they match)
+            headers["MCP-Protocol-Version"] = version
+            method = (message or {}).get("method")
+
+            if isinstance(method, str):
+                headers["Mcp-Method"] = method
+                field = _NAMED_METHODS.get(method)
+
+                if field is not None and isinstance(params.get(field), str):
+                    headers["Mcp-Name"] = _header_value(params[field])
+
+                marked = self.parameter_headers.get(str(params.get("name"))) if method == "tools/call" else None
+
+                if marked is not None:
+                    headers.update(marked(params.get("arguments") or {}))
+        elif self.protocol_version is not None:
             headers["MCP-Protocol-Version"] = self.protocol_version
 
         return headers
@@ -369,11 +402,14 @@ class HTTPTransport(Transport):
         body = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
 
         try:
-            async with client.stream("POST", self.url, content=body, headers=self._request_headers()) as response:
+            async with client.stream("POST", self.url, content=body, headers=self._request_headers(message)) as response:
                 if message.get("method") == "initialize" and response.headers.get("mcp-session-id"):
                     self.session_id = response.headers["mcp-session-id"]
 
-                await self._check_status(response)
+                try:
+                    await self._check_status(response)
+                except _Delivered:
+                    return
 
                 if response.status_code == 202:
                     return
@@ -397,7 +433,19 @@ class HTTPTransport(Transport):
         if status < 400:
             return
 
-        detail = (await response.aread())[:300].decode("utf-8", "replace").strip()
+        raw = await response.aread()
+
+        if self.modern and status in (400, 404) and self._deliver is not None:  # a JSON-RPC error in the body (2026-07-28)
+            with contextlib.suppress(MCPProtocolError):
+                answers = [item for item in _parse_json_body(raw, self.server) if "error" in item and item.get("id") is not None]
+
+                if answers:
+                    for item in answers:
+                        await self._deliver(item)
+
+                    raise _Delivered
+
+        detail = raw[:300].decode("utf-8", "replace").strip()
         error = httpx.HTTPStatusError(f"HTTP {status}", request=response.request, response=response)
 
         if status in (401, 403):
@@ -477,6 +525,48 @@ async def _server_sent_messages(response: httpx.Response) -> AsyncIterator[Messa
                     yield item
 
 
+class _Delivered(Exception):
+    """An HTTP error status carried a JSON-RPC error, which was delivered like any answer."""
+
+
+def _header_value(value: str) -> str:
+    """A header-safe value: plain printable ASCII as it is, anything else Base64-wrapped (``=?base64?...?=``)."""
+    if value.isascii() and value.isprintable() and value == value.strip() and "=?" not in value:
+        return value
+
+    return "=?base64?" + base64.b64encode(value.encode("utf-8")).decode("ascii") + "?="
+
+
+def parameter_headers_for(tool: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], dict[str, str]] | None:
+    """For a 2026-07-28 tool whose input properties carry ``x-mcp-header``: a function from the call's arguments to
+    the ``Mcp-Param-{Name}`` headers the server expects (simple values only)."""
+    schema = tool.get("inputSchema")
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+
+    if not isinstance(properties, dict):
+        return None
+
+    marked = {key: spec["x-mcp-header"] for key, spec in properties.items() if isinstance(spec, dict) and isinstance(spec.get("x-mcp-header"), str)}
+
+    if not marked:
+        return None
+
+    def headers(arguments: Mapping[str, Any]) -> dict[str, str]:
+        out: dict[str, str] = {}
+
+        for key, name in marked.items():
+            value = arguments.get(key)
+
+            if isinstance(value, bool):
+                out[f"Mcp-Param-{name}"] = "true" if value else "false"
+            elif isinstance(value, str | int | float):
+                out[f"Mcp-Param-{name}"] = _header_value(str(value))
+
+        return out
+
+    return headers
+
+
 def _parse_json_body(raw: bytes, server: str) -> list[Message]:
     if not raw.strip():
         return []
@@ -524,6 +614,7 @@ class MCPSession:
         self.capabilities: dict[str, Any] = {}
         self.instructions: str | None = None
         self.protocol_version: str | None = None
+        self.modern = False  # the server speaks the stateless 2026-07-28 revision
         self.tools_changed = False
         self._ids = itertools.count(1)
         self._pending: dict[int | str, asyncio.Future[Any]] = {}
@@ -536,8 +627,13 @@ class MCPSession:
         return self._closed
 
     # ------------------------------------------------------------ lifecycle
-    async def start(self, *, timeout: float | None = None) -> None:
-        """Open the transport and do the handshake.
+    async def start(self, *, timeout: float | None = None, era: str = "auto", probe_timeout: float = 10.0) -> None:
+        """Open the transport and find out which protocol the server speaks.
+
+        ``era="auto"`` asks ``server/discover`` first (the 2026-07-28 revision). A discover result, or an error only
+        a 2026-07-28 server sends, means the server is modern; anything else (another error, or no answer within
+        ``probe_timeout``) means an earlier revision, and the ``initialize`` handshake follows. ``"modern"`` and
+        ``"legacy"`` skip the probe.
 
         Raises:
             MCPConnectionError, MCPTimeoutError, MCPAuthenticationError: The server cannot be reached.
@@ -545,6 +641,68 @@ class MCPSession:
         """
         await self.transport.open(self._on_message, self._on_closed)
 
+        if era not in ("auto", "modern", "legacy"):
+            raise ValueError("era must be 'auto', 'modern' or 'legacy'.")
+
+        if era != "legacy" and await self._discover(timeout if era == "modern" else min(probe_timeout, timeout or probe_timeout), required=era == "modern"):
+            return
+
+        await self._initialize(timeout)
+
+    async def _discover(self, timeout: float | None, *, required: bool) -> bool:
+        """Try the 2026-07-28 way. ``True`` when the server speaks it (then the session is ready)."""
+        self.modern = self.transport.modern = True
+
+        try:
+            result = await self.request("server/discover", {}, timeout=timeout)
+        except (MCPAuthenticationError, MCPConnectionError):
+            self.modern = self.transport.modern = False
+            raise  # the server cannot be reached or refused the credentials: no point trying the older handshake
+        except MCPTimeoutError:
+            self.modern = self.transport.modern = False
+
+            if required:
+                raise
+
+            return False
+        except MCPError as exc:  # a JSON-RPC error, or an HTTP error status (older servers answer 400 without a session)
+            code = _error_code(exc)
+
+            if code == -32022:  # modern, but not our version
+                supported = _supported_versions(exc)
+                raise MCPProtocolError(
+                    f"MCP server '{self.server}' speaks protocol versions {', '.join(supported) or 'unknown'}; this "
+                    f"client speaks {MODERN_PROTOCOL_VERSION} and {', '.join(sorted(SUPPORTED_PROTOCOL_VERSIONS))}.",
+                    server=self.server,
+                    raw_error=exc,
+                ) from exc
+
+            self.modern = self.transport.modern = False
+
+            if required or code in _MODERN_ERRORS:
+                raise
+
+            return False  # an earlier revision: implementation-defined error (often -32601), so initialize
+
+        versions = [v for v in result.get("supportedVersions") or [] if v in MODERN_PROTOCOL_VERSIONS]
+
+        if not versions:
+            self.modern = self.transport.modern = False
+            raise MCPProtocolError(
+                f"MCP server '{self.server}' offers protocol versions {result.get('supportedVersions')}; this client speaks {MODERN_PROTOCOL_VERSION}.",
+                server=self.server,
+            )
+
+        meta: dict[str, Any] = result["_meta"] if isinstance(result.get("_meta"), dict) else {}
+        self.protocol_version = self.transport.protocol_version = versions[0]
+        self.server_info = dict(meta.get(_META + "serverInfo") or {})
+        self.capabilities = dict(result.get("capabilities") or {})
+        instructions = result.get("instructions")
+        self.instructions = instructions if isinstance(instructions, str) and instructions.strip() else None
+
+        return True
+
+    async def _initialize(self, timeout: float | None) -> None:
         result = await self.request(
             "initialize",
             {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": self.client_info},
@@ -595,7 +753,16 @@ class MCPSession:
         self._pending[request_id] = future
         message: Message = {"jsonrpc": "2.0", "id": request_id, "method": method}
 
-        if params is not None:
+        if self.modern:  # every 2026-07-28 request says which version it speaks and what the client can do
+            given = dict(params or {})
+            given["_meta"] = {
+                **dict(given.get("_meta") or {}),
+                _META + "protocolVersion": self.protocol_version or MODERN_PROTOCOL_VERSION,
+                _META + "clientInfo": self.client_info,
+                _META + "clientCapabilities": {},
+            }
+            message["params"] = given
+        elif params is not None:
             message["params"] = dict(params)
 
         limit = self.timeout if timeout is None else timeout
@@ -633,7 +800,7 @@ class MCPSession:
         await self.transport.send(message)
 
     def _cancel_remote(self, request_id: int, reason: str) -> None:
-        if self._closed:
+        if self._closed or (self.modern and isinstance(self.transport, HTTPTransport)):  # over HTTP, closing the stream cancels
             return
 
         self._spawn(lambda: self.notify("notifications/cancelled", {"requestId": request_id, "reason": reason}))
@@ -662,7 +829,9 @@ class MCPSession:
                 error = message.get("error") or {}
                 text = error.get("message", "unknown error") if isinstance(error, dict) else str(error)
                 code = error.get("code") if isinstance(error, dict) else None
-                future.set_exception(MCPError(f"MCP server '{self.server}': {text} (code {code})", server=self.server, raw_error=error))
+                failure = MCPError(f"MCP server '{self.server}': {text} (code {code})", server=self.server, raw_error=error)
+                failure.rpc_code = code if isinstance(code, int) else None  # type: ignore[attr-defined]
+                future.set_exception(failure)
             else:
                 future.set_result(message.get("result"))
 
@@ -718,6 +887,11 @@ class MCPSession:
             tools.extend(item for item in page if isinstance(item, dict))
             cursor = result.get("nextCursor")
 
+            if isinstance(self.transport, HTTPTransport) and self.modern:
+                for item in page:
+                    if isinstance(item, dict) and (made := parameter_headers_for(item)) is not None:
+                        self.transport.parameter_headers[str(item.get("name"))] = made
+
             if not cursor:
                 break
 
@@ -727,9 +901,37 @@ class MCPSession:
 
     async def call_tool(self, name: str, arguments: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         """Call one tool; returns the raw result (``content``, ``structuredContent``, ``isError``)."""
-        return await self.request("tools/call", {"name": name, "arguments": dict(arguments)}, timeout=timeout)
+        result = await self.request("tools/call", {"name": name, "arguments": dict(arguments)}, timeout=timeout)
+
+        if result.get("resultType", "complete") == "input_required":  # 2026-07-28 multi round-trip requests
+            raise MCPProtocolError(
+                f"MCP tool '{name}' on server '{self.server}' asked the user for more input (a 2026-07-28 multi "
+                "round-trip request); this client cannot answer those yet.",
+                server=self.server,
+            )
+
+        return result
 
     def __repr__(self) -> str:
         state = "closed" if self._closed else "open"
 
         return f"MCPSession({self.server!r}, {state}, protocol={self.protocol_version})"
+
+
+def _error_code(error: MCPError) -> int | None:
+    code = getattr(error, "rpc_code", None)
+
+    if isinstance(code, int):
+        return code
+
+    raw = getattr(error, "raw_error", None)
+
+    return raw.get("code") if isinstance(raw, dict) and isinstance(raw.get("code"), int) else None
+
+
+def _supported_versions(error: MCPError) -> list[str]:
+    raw = getattr(error, "raw_error", None)
+    data = raw.get("data") if isinstance(raw, dict) else None
+    supported = data.get("supported") if isinstance(data, dict) else None
+
+    return [str(v) for v in supported] if isinstance(supported, list) else []

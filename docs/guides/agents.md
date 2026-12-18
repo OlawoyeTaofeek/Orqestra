@@ -260,6 +260,14 @@ finally:
 [`examples/08_mcp_tools.py`](../../examples/08_mcp_tools.py) includes a tiny MCP server in plain Python, to show it is
 just lines of JSON.
 
+**Protocol versions.** The client speaks MCP 2026-07-28, the stateless revision with no handshake and no session: it
+asks `server/discover`, and every request carries its version in `_meta`. It also speaks the earlier revisions
+(2025-11-25 back to 2024-11-05) with the `initialize` handshake. By default it asks `server/discover` first and falls
+back, then remembers the answer for reconnects. That is the same approach as the official Python SDK's `auto` mode.
+`protocol="modern"` or `"legacy"` skips the question, which saves up to 10 seconds with an older server that ignores
+unknown requests. Tools that ask the user for more input mid-call (2026-07-28 `input_required`) get a clear error; they
+are not supported yet. [Spec](https://modelcontextprotocol.io/specification/2026-07-28/changelog), read 2026-12-18.
+
 ## Guardrails, permissions and approvals
 
 ```python
@@ -331,8 +339,26 @@ do not, and nothing extra is emitted.
 
 The view is an exporter: it reads the same events (`llm.bus`) a trace exporter will. Your own exporter plugs into the
 same seam with `oq.observability.watch(llm, exporter)`: any object with `wants_text`, `export(event)` and
-`shutdown()`. OpenTelemetry, LangSmith and Arize exporters are planned on this interface (ROADMAP Stage 5.1); they
-are not built yet.
+`shutdown()`.
+
+## Stored traces
+
+```python
+from orqestra.observability import SQLiteTraceStore, OTLPExporter
+
+tracer = oq.observability.trace(llm, SQLiteTraceStore("traces.db"))   # offline, no account
+tracer = oq.observability.trace(llm, OTLPExporter.langsmith())         # or .arize(), .phoenix(), or any OTLP endpoint
+```
+
+Every run becomes a tree of spans: the agent, each model call (model, tokens, cost, or "unknown" when there is no price),
+each tool call (arguments and output), and an agent used as a tool nested under the call that ran it. Before anything is
+stored, keys are masked by name (`api_key`, `authorization`...) and by shape (`sk-...`, `AIza...`, bearer tokens).
+Export runs on a background thread: a slow or failing exporter never slows or breaks a run. If it falls behind, spans
+are dropped and counted (`tracer.dropped`).
+
+Read them in the terminal with `orqestra traces list` and `orqestra traces show <id>` (`--db traces.db`). With no
+exporter given, `trace(llm)` follows `telemetry:` in `llm.yml`. The OTLP payload is tested offline. It has not been
+sent to LangSmith, Arize or Phoenix yet.
 
 ## A tool that ends the run
 
@@ -362,8 +388,31 @@ $0.0138, and 4 of 4 key points were backed by returned sources.
 If HTTPS calls in your own tools fail with `CERTIFICATE_VERIFY_FAILED` (an antivirus or a company network inspects
 HTTPS), pass `verify=oq.tools.system_trust()` to `httpx`: it trusts what your computer trusts, as a browser does.
 
+## Runs that wait for a person, and survive a crash
+
+```python
+agent = oq.Agent(llm, tools=[pay], checkpointer=oq.stores.SQLiteCheckpointer("runs.db"),
+                 idempotency=oq.stores.SQLiteIdempotencyStore("runs.db"))
+
+result = agent.run("Pay Ada NGN 5,000.", run_id="pay-ada")
+if result.paused:                                    # pay needs approval and no one is there to answer
+    waiting = result.pending_approvals[0]            # .tool_name, .arguments, .approval_id
+
+# hours or days later, in any process with the same database:
+done = agent.resume("pay-ada", approvals={waiting.approval_id: True})   # or False, or an ApprovalDecision
+```
+
+With a checkpointer, the run is saved after every tool round. An approval with no handler pauses the run instead of
+failing. A handler can also raise `ApprovalDeferred` to pause. `agent.runs(status="paused")` lists what waits.
+
+Resuming continues from the last saved round. A side-effecting tool that already ran is not run again (the
+idempotency store remembers it). Before anyone is asked, the call is checked against the tool's schema, so nobody
+approves a call that cannot run. A changed call (`ApprovalDecision(decision="modified", arguments=...)`) is checked
+the same way. If the approved tool ends the run (`ends_run=True`), its result is the answer.
+
+[`apps/insight_desk`](../../apps/insight_desk) uses all of this: a brief is published only after a person approves it,
+possibly from another process.
+
 ## Not built yet
 
-`checkpointer=` (durable runs you can pause for days and resume) arrives with Stage 4. Passing it raises
-`FeatureNotBuiltError` instead of being silently ignored. To continue conversations across restarts today, use
-`session=`.
+Postgres checkpointer, replay and fork from any step, and flows (several agents in a fixed order).

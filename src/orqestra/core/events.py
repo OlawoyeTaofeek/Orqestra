@@ -944,7 +944,7 @@ class StepStarted(Event):
     """One step of a run began (one loop iteration, one flow node)."""
 
     type: Literal["step.started"] = "step.started"
-    step_type: Literal["llm", "tool", "flow", "retrieval", "guardrail", "other"] = "other"
+    step_type: Literal["llm", "tool", "agent", "flow", "retrieval", "guardrail", "other"] = "other"
     name: str | None = None
     index: int | None = Field(default=None, ge=0)
     _summary_fields: ClassVar[tuple[str, ...]] = ("step_type", "name", "index")
@@ -954,7 +954,7 @@ class StepCompleted(Event):
     """A step finished successfully."""
 
     type: Literal["step.completed"] = "step.completed"
-    step_type: Literal["llm", "tool", "flow", "retrieval", "guardrail", "other"] = "other"
+    step_type: Literal["llm", "tool", "agent", "flow", "retrieval", "guardrail", "other"] = "other"
     name: str | None = None
     duration_ms: float | None = Field(default=None, ge=0)
     cached: bool = False
@@ -965,7 +965,7 @@ class StepFailed(Event):
     """A step failed."""
 
     type: Literal["step.failed"] = "step.failed"
-    step_type: Literal["llm", "tool", "flow", "retrieval", "guardrail", "other"] = "other"
+    step_type: Literal["llm", "tool", "agent", "flow", "retrieval", "guardrail", "other"] = "other"
     name: str | None = None
     error: ErrorInfo
     duration_ms: float | None = Field(default=None, ge=0)

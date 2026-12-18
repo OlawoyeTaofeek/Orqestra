@@ -306,6 +306,13 @@ class InMemoryCheckpointer:
         with self._lock:
             self._threads.pop(thread_id, None)
 
+    async def threads(self, *, limit: int = 100) -> list[Checkpoint]:
+        """The latest checkpoint of each thread, most recently saved first."""
+        with self._lock:
+            latest = [saved[-1] for saved in self._threads.values() if saved]
+
+        return sorted(latest, key=lambda c: c.created_at, reverse=True)[:limit]
+
     def __repr__(self) -> str:
         return f"InMemoryCheckpointer({len(self._threads)} threads)"
 

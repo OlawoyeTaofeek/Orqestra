@@ -40,6 +40,8 @@ from orqestra.core.events import (
     RunCancelled,
     RunCompleted,
     RunFailed,
+    RunPaused,
+    RunResumed,
     RunStarted,
     Subscription,
     ToolCompleted,
@@ -226,6 +228,10 @@ class ConsoleView:
             self._run_ended(event, "failed", event.duration_ms, _error(event.error))
         elif isinstance(event, RunCancelled):
             self._run_ended(event, "cancelled", None, None)
+        elif isinstance(event, RunPaused):
+            self._run_ended(event, "paused: waiting for approval", None, "Saved. Continue it with agent.resume(run_id, approvals={...}).")
+        elif isinstance(event, RunResumed):
+            self._line(event.agent, f"[bold cyan]↻ resumed[/] from step {event.from_step}")
 
     # --------------------------------------------------------------- agents
 
@@ -402,7 +408,7 @@ class ConsoleView:
         colour = {"completed": "green", "failed": "red"}.get(how, "yellow")
         self._summarise(f"run {how}", colour, duration_ms)
 
-        if detail and how != "completed":
+        if detail and how != "completed":  # a failure's error, or what to do next
             self.console.print(f"[{colour}]{_escape(detail)}[/]")
 
     def _summarise(self, heading: str, colour: str, duration_ms: float | None) -> None:

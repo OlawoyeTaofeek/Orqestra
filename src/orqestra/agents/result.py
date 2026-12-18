@@ -11,6 +11,7 @@ from typing_extensions import TypeVar
 
 from collections.abc import Sequence
 
+from orqestra.agents.durable import PendingApproval
 from orqestra.core.blocks import Citation, TextPart
 from orqestra.core.events import preview
 from orqestra.core.messages import Message, message_to_dict
@@ -94,6 +95,13 @@ class AgentResult(Generic[OutputT]):
     session_id: str | None = None
     usage: Usage = field(default_factory=Usage)
     trace_id: str | None = None
+    status: Literal["completed", "paused"] = "completed"
+    pending_approvals: tuple[PendingApproval, ...] = ()
+
+    @property
+    def paused(self) -> bool:
+        """The run waits for a person (``pending_approvals``); continue it with ``agent.resume(run_id, approvals=...)``."""
+        return self.status == "paused"
 
     @property
     def routing(self) -> list[RoutingDecision]:

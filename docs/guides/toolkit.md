@@ -247,8 +247,31 @@ addresses are refused.
 Every toolkit tool is an ordinary tool: `await oq.toolkit.wikipedia.ainvoke({"query": "Lagos"})`, `invoke_sync(...)` in
 a script, or in `oq.tools.ToolExecutor([...])` with your own loop (paid calls still charge the context's budget).
 
+## Running code: `run_python`
+
+```python
+tools=[oq.toolkit.run_python(files="data/", output_folder="out/")]           # Docker, python:3.12-slim
+tools=[oq.toolkit.run_python(image="my/python-image", python="python3", timeout=20, memory_mb=256)]
+```
+
+The model writes a program, and it runs in a fresh Docker container each time:
+- no network;
+- a read-only system and not root;
+- every capability dropped;
+- limits on memory, CPU, processes and time (exit code 142 means it was stopped).
+
+The files you give are placed next to the program. `files=` takes a dict, or a folder that is read again before every
+run. Files the program creates are copied to `output_folder`. The model gets back the exit code, `stdout`, `stderr` and
+the files it made. `backend="auto"` (the default) never falls back to an unisolated run. `backend="subprocess"` runs
+on your machine without isolation, so use it only for code you would run yourself. Checked live with Docker
+(2026-12-18): no network, user 65534, a 128 MB cap enforced and a 3-second limit stopping at 4.7 s.
+
+`web_search` with no key: DuckDuckGo refuses automated use on many networks (a bot check, HTTP 202). `auto` then tries
+Wikipedia's search API. If that refuses too (it answered HTTP 403 to every Python HTTP client from the network where
+this was written, 2026-12-18), the error says what to set: `TAVILY_API_KEY`, or `SEARXNG_URL` for your own SearXNG
+server.
+
 ## Not built yet
 
-`run_python` and `bash` (they run code, so they need the sandbox of Stage 8), `ask_user` that survives a restart (Stage
-4), the planning preset with `write_todos` and a virtual filesystem (`oq.agents.deep`), Semantic Scholar, PubMed and
+`bash`, `ask_user` that survives a restart, the planning preset with `write_todos` and a virtual filesystem (`oq.agents.deep`), Semantic Scholar, PubMed and
 Crossref, more bundles (Brave, Serper, Jina Reader), and a cost line for OpenAI's code interpreter sessions.

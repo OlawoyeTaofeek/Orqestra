@@ -222,7 +222,7 @@ __all__ = [
     "CircuitBreakerOpenError", "OperationCancelledError",
     "FlowError", "FlowValidationError", "FlowStepError", "CompensationError",
     "RunError", "RunNotFoundError", "RunStateError", "ApprovalError",
-    "ApprovalNotFoundError", "ApprovalExpiredError",
+    "ApprovalNotFoundError", "ApprovalExpiredError", "ApprovalDeferred",
     "StorageError", "StorageConnectionError", "SessionConflictError", "SerializationError", "SchemaVersionError",
     "ExporterError",
     "IngestionError", "ParsingError", "EncryptedDocumentError", "UnsupportedFileTypeError",
@@ -1950,6 +1950,14 @@ class ApprovalNotFoundError(ApprovalError):
             run_id=run_id,
             approval_id=approval_id,
         )
+
+
+class ApprovalDeferred(ApprovalError):
+    """Raised by an approval handler to say "not now": the run pauses, is saved, and continues with
+    ``agent.resume(run_id, approvals=...)`` once someone decides. Needs an agent with a ``checkpointer``."""
+
+    code = "approval_deferred"
+    default_message = "The approval was deferred: the run pauses until someone decides."
 
 
 class ApprovalExpiredError(ApprovalError):

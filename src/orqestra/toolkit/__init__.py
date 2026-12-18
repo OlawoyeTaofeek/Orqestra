@@ -28,6 +28,7 @@ from orqestra.toolkit.files import FileToolError, edit_file, files, glob, grep, 
 from orqestra.toolkit.human import NoOneToAskError, ask_user, transcribe
 from orqestra.toolkit.page import read_page
 from orqestra.toolkit.research import Paper, arxiv, wikipedia
+from orqestra.toolkit.sandbox import docker_available, run_python
 from orqestra.toolkit.search import Brave, DuckDuckGo, Exa, Firecrawl, SearchBackend, SearchError, SearchHit, SearXNG, Tavily, web_search
 
 __all__ = [
@@ -71,6 +72,8 @@ __all__ = [
     "query_json",
     "read_file",
     "read_page",
+    "run_python",
+    "docker_available",
     "tavily",
     "transcribe",
     "web_search",
