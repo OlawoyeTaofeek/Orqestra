@@ -64,6 +64,7 @@ from orqestra.core.errors import (
 from orqestra.core.protocols import Tool, ToolContext
 from orqestra.core.types import ToolSpec
 from orqestra.tools.context import StandaloneToolContext
+from orqestra.tools.effects import CheckFunction, KeyFunction, UndoFunction
 from orqestra.tools.schema import ToolSchema, build_tool_schema
 
 __all__ = [
@@ -98,9 +99,17 @@ class ToolPolicy:
             started unless it is also ``idempotent``.
         idempotent: Running it twice with the same ``ctx.idempotency_key`` has the same
             effect as running it once, so a retry is safe.
+        check: For a side-effecting tool: looks up whether a call whose outcome is unknown
+            really acted, and returns an ``Outcome`` (see ``orqestra.tools.effects``).
+        undo: For a side-effecting tool: reverses one completed call (a refund for a charge).
+        idempotency_key: For a side-effecting tool: makes the call's key from its arguments
+            (``lambda a: f"refund:{a['order_id']}"``), so the action happens once even across
+            different runs. Without it the key comes from the run, step, tool and arguments.
         parallel_safe: May run at the same time as other tool calls in one step.
         max_result_chars: Longest result sent back to the model (``None``: the executor's default).
         tags: Free-form labels for filtering and permissions.
+        ends_run: A successful call ends the run: its result is the answer and the model is not asked again (a
+            ``final_answer`` tool, or a handoff to another agent).
     """
 
     timeout: float | None = None
@@ -112,8 +121,26 @@ class ToolPolicy:
     parallel_safe: bool = True
     max_result_chars: int | None = None
     tags: tuple[str, ...] = ()
+    check: CheckFunction | None = None
+    undo: UndoFunction | None = None
+    idempotency_key: KeyFunction | None = None
+    ends_run: bool = False
 
     def __post_init__(self) -> None:
+        for option in ("check", "undo", "idempotency_key"):
+            value = getattr(self, option)
+
+            if value is None:
+                continue
+
+            if not callable(value):
+                raise ToolDefinitionError(f"A tool's {option} must be a function.")
+
+            if not self.side_effects:
+                raise ToolDefinitionError(
+                    f"{option}= is for tools that change something outside the program: declare side_effects=True as well."
+                )
+
         if self.timeout is not None and self.timeout <= 0:
             raise ToolDefinitionError("A tool's timeout must be positive.")
 
@@ -310,6 +337,10 @@ def _build(
     tags: Collection[str],
     allow_extra: bool,
     run_sync_in_thread: bool,
+    check: CheckFunction | None,
+    undo: UndoFunction | None,
+    idempotency_key: KeyFunction | None,
+    ends_run: bool,
 ) -> FunctionTool[P, R]:
     if isinstance(fn, FunctionTool):
         raise ToolDefinitionError(f"'{fn.name}' is already a tool. Use .with_policy(...) to change its policy.")
@@ -325,6 +356,10 @@ def _build(
         parallel_safe=parallel_safe,
         max_result_chars=max_result_chars,
         tags=tuple(tags),
+        check=check,
+        undo=undo,
+        idempotency_key=idempotency_key,
+        ends_run=ends_run,
     )
 
     return FunctionTool(fn, schema, policy, run_sync_in_thread=run_sync_in_thread)
@@ -351,6 +386,10 @@ def tool(
     tags: Collection[str] = ...,
     allow_extra: bool = ...,
     run_sync_in_thread: bool = ...,
+    check: CheckFunction | None = ...,
+    undo: UndoFunction | None = ...,
+    idempotency_key: KeyFunction | None = ...,
+    ends_run: bool = ...,
 ) -> Callable[[Callable[P, R]], FunctionTool[P, R]]: ...
 
 
@@ -373,6 +412,10 @@ def tool(
     tags: Collection[str] = ...,
     allow_extra: bool = ...,
     run_sync_in_thread: bool = ...,
+    check: CheckFunction | None = ...,
+    undo: UndoFunction | None = ...,
+    idempotency_key: KeyFunction | None = ...,
+    ends_run: bool = ...,
 ) -> FunctionTool[P, R]: ...
 
 
@@ -394,6 +437,10 @@ def tool(
     tags: Collection[str] = (),
     allow_extra: bool = False,
     run_sync_in_thread: bool = True,
+    check: CheckFunction | None = None,
+    undo: UndoFunction | None = None,
+    idempotency_key: KeyFunction | None = None,
+    ends_run: bool = False,
 ) -> Any:
     """Declare a tool. Use bare (``@tool``) or with options (``@tool(timeout=10)``).
 
@@ -414,6 +461,12 @@ def tool(
         allow_extra: Ignore arguments the schema does not list instead of refusing them.
         run_sync_in_thread: Run a sync function in a worker thread (the default). Turn off
             for a tool that must run on the event loop's thread.
+        check: With ``side_effects``: a function that looks up whether a call whose outcome is
+            unknown really acted (a payment by its idempotency key) and returns an ``Outcome``.
+        undo: With ``side_effects``: a function that reverses one completed call (a refund).
+        idempotency_key: With ``side_effects``: a function of the arguments giving a business key
+            (``lambda a: f"refund:{a['order_id']}"``), so the action happens once across all runs.
+        ends_run: A successful call ends the run: its result is the answer, and the model is not asked again.
 
     Raises:
         ToolDefinitionError: The function cannot be a tool (see ``orqestra.tools.schema``),
@@ -434,6 +487,10 @@ def tool(
         "tags": tags,
         "allow_extra": allow_extra,
         "run_sync_in_thread": run_sync_in_thread,
+        "check": check,
+        "undo": undo,
+        "idempotency_key": idempotency_key,
+        "ends_run": ends_run,
     }
 
     if fn is not None:

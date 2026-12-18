@@ -89,13 +89,14 @@ Hierarchy::
     │   ├── ToolExecutionError
     │   ├── ToolTimeoutError               (retryable)
     │   ├── ToolPermissionDeniedError
-    │   ├── ToolOutcomeUnknownError        (side-effecting tool, result never recorded; never re-run)
+    │   ├── ToolOutcomeUnknownError        (side-effecting tool may or may not have acted; never re-run blindly)
     │   └── ToolFatalError                 (stops the whole run; never fed back to the model)
     ├── AgentError
     │   ├── MaxIterationsExceededError
     │   ├── LoopDetectedError              (the model keeps repeating the same tool call)
     │   ├── AgentNotFoundError
-    │   └── AgentTimeoutError
+    │   ├── AgentTimeoutError
+    │   └── HandoffError                   (too many handoffs, or the same agent entered too often)
     ├── FlowError
     │   ├── FlowValidationError            (build time: cycle, missing dependency)
     │   ├── FlowStepError                  (a step failed)
@@ -107,7 +108,8 @@ Hierarchy::
     │       ├── ApprovalNotFoundError
     │       └── ApprovalExpiredError
     ├── StorageError                       (journal, memory and trace stores)
-    │   └── StorageConnectionError         (retryable)
+    │   ├── StorageConnectionError         (retryable)
+    │   └── SessionConflictError           (a conversation changed since it was read)
     ├── SerializationError
     │   └── SchemaVersionError             (record written by a newer SDK)
     ├── ExporterError                      (tracing/telemetry export; retryable, never breaks the app)
@@ -215,13 +217,13 @@ __all__ = [
     "StructuredOutputError", "GuardrailViolationError", "HookError",
     "ToolError", "ToolNotFoundError", "ToolArgumentsError", "ToolExecutionError",
     "ToolTimeoutError", "ToolPermissionDeniedError", "ToolOutcomeUnknownError", "ToolFatalError",
-    "AgentError", "MaxIterationsExceededError", "LoopDetectedError", "AgentNotFoundError", "AgentTimeoutError",
+    "AgentError", "MaxIterationsExceededError", "LoopDetectedError", "AgentNotFoundError", "AgentTimeoutError", "HandoffError", "FeatureNotBuiltError",
     "BudgetExceededError", "RetryExhaustedError", "FallbackExhaustedError", "RoutingError",
     "CircuitBreakerOpenError", "OperationCancelledError",
     "FlowError", "FlowValidationError", "FlowStepError", "CompensationError",
     "RunError", "RunNotFoundError", "RunStateError", "ApprovalError",
-    "ApprovalNotFoundError", "ApprovalExpiredError",
-    "StorageError", "StorageConnectionError", "SerializationError", "SchemaVersionError",
+    "ApprovalNotFoundError", "ApprovalExpiredError", "ApprovalDeferred",
+    "StorageError", "StorageConnectionError", "SessionConflictError", "SerializationError", "SchemaVersionError",
     "ExporterError",
     "IngestionError", "ParsingError", "EncryptedDocumentError", "UnsupportedFileTypeError",
     "DocumentTooLargeError", "EmptyDocumentError", "ChunkingError", "ExtractionError",
@@ -1307,16 +1309,18 @@ class StructuredOutputError(OrqestraError):
     """The model's output didn't parse or validate against the requested schema.
 
     `text` is the raw output and `raw_error` the validation error, so callers can
-    log them or re-prompt the model with the failure.
+    log them or re-prompt the model with the failure. `response` is the model's
+    whole response when there was one (its usage is already counted).
     """
 
     code = "structured_output_invalid"
     default_message = "The model output did not match the requested schema."
 
-    def __init__(self, message: str | None = None, *, text: str = "", raw_error: Any = None) -> None:
+    def __init__(self, message: str | None = None, *, text: str = "", raw_error: Any = None, response: Any = None) -> None:
         super().__init__(message)
         self.text = text
         self.raw_error = raw_error
+        self.response = response
 
 
 class GuardrailViolationError(OrqestraError):
@@ -1475,14 +1479,19 @@ class ToolFatalError(ToolError):
 
 
 class ToolOutcomeUnknownError(ToolError):
-    """A tool with side effects started, but its outcome was never recorded.
+    """A tool with side effects may or may not have acted, and Orqestra cannot tell which.
 
-    This happens when a process crashes or a call times out between "the payment
-    request was sent" and "the result was saved". The tool may or may not have
-    run, so Orqestra **never re-runs it automatically**: a blind retry could
-    charge a customer twice. Resolve it with the tool's ``reconcile`` hook (for
-    example, look the payment up by its idempotency key) or by a human decision.
-    Not retryable, and, like `ToolFatalError`, never fed back to the model.
+    This happens when a call times out, a connection drops after the request was
+    sent, the server answers 5xx, the tool's own code crashes, or the process dies
+    between "the payment request was sent" and "the result was saved". A blind
+    retry could charge a customer twice, so Orqestra **never re-runs it
+    automatically**. The tool's ``check`` function (``@oq.tool(check=...)``) is
+    asked first; this error means there was none, or it could not tell either.
+
+    Resolve it by looking the action up with `idempotency_key`, then record the
+    answer in the executor's idempotency store: ``store.complete(key, result)`` if
+    it happened, ``store.release(key)`` if it did not. Not retryable and, like
+    `ToolFatalError`, never shown to the model.
     """
     code = "tool_outcome_unknown"
     default_message = (
@@ -1497,20 +1506,29 @@ class ToolOutcomeUnknownError(ToolError):
         tool_name: str = "",
         tool_call_id: str = "",
         run_id: str = "",
+        idempotency_key: str = "",
         raw_error: Any = None,
     ) -> None:
         self.tool_call_id = tool_call_id
         self.run_id = run_id
+        self.idempotency_key = idempotency_key
         text = message
         if text is None and tool_name:
             text = (
-                f"The outcome of tool '{tool_name}' is unknown: it started but no result was recorded. "
-                "It will not be re-run automatically; reconcile it or decide manually."
+                f"The outcome of tool '{tool_name}' is unknown: it may or may not have acted. "
+                "It will not be re-run automatically; look it up"
+                + (f" with idempotency key {idempotency_key}" if idempotency_key else "")
+                + " and record the answer."
             )
         super().__init__(text, tool_name=tool_name, raw_error=raw_error)
 
     def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "tool_call_id": self.tool_call_id, "run_id": self.run_id}
+        return {
+            **super().to_dict(),
+            "tool_call_id": self.tool_call_id,
+            "run_id": self.run_id,
+            "idempotency_key": self.idempotency_key,
+        }
 
 
 # =============================================================================
@@ -1583,6 +1601,34 @@ class AgentTimeoutError(AgentError):
 
     def to_dict(self) -> dict[str, Any]:
         return {**super().to_dict(), "timeout": self.timeout}
+
+
+class HandoffError(AgentError):
+    """A run of agents handing work to each other was stopped: more handoffs than ``max_handoffs``, or one agent
+    entered more often than ``max_visits`` (A to B to A to B ...). ``path`` lists the agents in the order they ran."""
+    code = "handoff_error"
+
+    def __init__(self, message: str | None = None, *, path: Sequence[str] = (), limit: str = "") -> None:
+        self.path = list(path)
+        self.limit = limit
+        super().__init__(message or f"The agents handed work to each other too often ({' -> '.join(self.path)}).")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "path": self.path, "limit": self.limit}
+
+
+class FeatureNotBuiltError(ConfigurationError):
+    """An argument was given for a feature that is planned but not built yet. It is refused, never silently ignored.
+    ``feature`` names the argument and ``stage`` the roadmap stage that builds it."""
+    code = "feature_not_built"
+
+    def __init__(self, message: str | None = None, *, feature: str = "", stage: str = "") -> None:
+        self.feature = feature
+        self.stage = stage
+        super().__init__(message or f"'{feature}' is not built yet (planned for {stage}). Remove it for now.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "feature": self.feature, "stage": self.stage}
 
 
 class BudgetExceededError(OrqestraError):
@@ -1906,6 +1952,14 @@ class ApprovalNotFoundError(ApprovalError):
         )
 
 
+class ApprovalDeferred(ApprovalError):
+    """Raised by an approval handler to say "not now": the run pauses, is saved, and continues with
+    ``agent.resume(run_id, approvals=...)`` once someone decides. Needs an agent with a ``checkpointer``."""
+
+    code = "approval_deferred"
+    default_message = "The approval was deferred: the run pauses until someone decides."
+
+
 class ApprovalExpiredError(ApprovalError):
     """The approval request timed out before anyone decided and was auto-rejected.
     `expired_at` is an ISO-8601 timestamp when known. Start a new run (or ask the
@@ -1968,6 +2022,43 @@ class StorageConnectionError(StorageError):
     code = "storage_connection_failed"
     default_message = "Could not connect to the storage backend."
     retryable = True
+
+
+class SessionConflictError(StorageError):
+    """A conversation was changed by someone else after it was read.
+
+    Two requests on one session (a customer who sends two WhatsApp messages at
+    once) must not both append to the version they read, or one reply is lost or
+    the history is interleaved. The store refuses the second write instead: read
+    the session again and retry the turn. `expected` is the version the writer
+    read and `actual` the version the store holds.
+    """
+    code = "session_conflict"
+    default_message = "The session changed since it was read. Load it again and retry."
+    retryable = True
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        session_id: str = "",
+        expected: int | None = None,
+        actual: int | None = None,
+        backend: str = "",
+    ) -> None:
+        self.session_id = session_id
+        self.expected = expected
+        self.actual = actual
+        text = message
+        if text is None and session_id:
+            text = (
+                f"Session '{session_id}' changed since it was read (read version {expected}, now {actual}). "
+                "Load it again and retry."
+            )
+        super().__init__(text, backend=backend, operation="append")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "session_id": self.session_id, "expected": self.expected, "actual": self.actual}
 
 
 class SerializationError(OrqestraError):

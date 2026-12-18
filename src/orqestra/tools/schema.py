@@ -359,7 +359,7 @@ def _unwrap(annotation: Any) -> Any:
 def _is_context(annotation: Any) -> bool:
     target = _unwrap(annotation)
 
-    if target is ToolContext:
+    if target is ToolContext or get_origin(target) is ToolContext:  # ToolContext or ToolContext[Deps]
         return True
 
     return isinstance(target, type) and issubclass(target, ToolCallContext)

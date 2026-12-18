@@ -19,6 +19,7 @@ from orqestra.core.errors import (
     BudgetExceededError,
     OperationCancelledError,
     RateLimitError,
+    ToolArgumentsError,
     ToolExecutionError,
     ToolFatalError,
     ToolOutcomeUnknownError,
@@ -395,6 +396,21 @@ def test_approval_modified_arguments_are_used() -> None:
     assert out.result.content == "sent 1" and out.call.arguments == {"amount": 1}
 
 
+def test_a_call_that_cannot_run_is_sent_back_to_the_model_without_asking_anyone() -> None:
+    approver = Approver()
+    out = run(ToolExecutor([wire], approvals=approver).execute(call("wire", amount="a lot")))
+
+    assert out.is_error and isinstance(out.error, ToolArgumentsError) and "amount" in str(out.result.content)
+    assert approver.requests == [] and out.attempts == 0  # nobody was asked to approve a call that would fail
+
+
+def test_a_change_made_by_the_approver_is_checked_too() -> None:
+    approver = Approver(ApprovalDecision(decision="modified", arguments={"amount": "five"}))
+    out = run(ToolExecutor([wire], approvals=approver).execute(call("wire", amount=5)))
+
+    assert out.is_error and isinstance(out.error, ToolArgumentsError) and out.attempts == 0
+
+
 def test_approval_without_handler_fails_closed() -> None:
     out = run(ToolExecutor([wire]).execute(call("wire", amount=5)))
 
@@ -595,8 +611,28 @@ def test_library_timeout_in_a_side_effect_tool_means_outcome_unknown(error: Exce
     assert len(runs) == 1
 
 
-def test_connection_error_in_a_side_effect_tool_is_never_retried() -> None:
-    work, runs = _raising(ConnectionError("refused"), side_effects=True)
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionRefusedError(), httpx.ConnectError("no route"), _http_error(402), _http_error(400), ToolExecutionError("declined")],
+    ids=lambda value: type(value).__name__,
+)
+def test_a_side_effect_tool_that_certainly_did_not_act_reports_the_failure_once(error: Exception) -> None:
+    work, runs = _raising(error, side_effects=True)
     out = run(ToolExecutor([work]).execute(call("work")))
 
     assert out.is_error and len(runs) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionError("reset"), ConnectionResetError(), httpx.ReadError("dropped"), httpx.RemoteProtocolError("closed"), _http_error(500), KeyError("a bug")],
+    ids=lambda value: type(value).__name__,
+)
+def test_a_dropped_connection_or_crash_in_a_side_effect_tool_means_outcome_unknown(error: Exception) -> None:
+    """The model must never hear "failed" when the payment may have gone through: it would pay again."""
+    work, runs = _raising(error, side_effects=True)
+
+    with pytest.raises(ToolOutcomeUnknownError):
+        run(ToolExecutor([work]).execute(call("work")))
+
+    assert len(runs) == 1

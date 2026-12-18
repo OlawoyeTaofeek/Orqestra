@@ -18,21 +18,28 @@ print(answer.cost_usd)    # what this call cost, worked out for you
 Change `"openai:gpt-4o-mini"` to `"gemini:gemini-3.5-flash-lite"` or `"together:deepseek-ai/DeepSeek-V4.1-Flash"` and
 nothing else changes.
 
-> **Status: early.** Models, streaming, typed output, routing, retry, fallback, budgets, tools, the tool loop,
-> approvals and guardrails are built and tested. Agents, saved runs, RAG and tracing are next (see `SCOPE.md`).
+> **Status: early.** Models, streaming, typed output, routing, retry, fallback, budgets, tools, approvals, guardrails,
+> payment safety, agents, teams of agents, sessions and MCP are built and tested. Saved runs, RAG and tracing are next
+> (see `SCOPE.md`).
 > Expect changes before version 1.0.
 
 ## Why Orqestra
 
-- **Safe with money.** A tool that moves money is never retried by itself. If a payment's reply is lost, the run stops
-  and says the result is unknown, instead of letting the model try again and pay twice.
-- **Spending limits that stop the next call** before it is made, per customer or per run.
+- **Safe with money.** A payment, refund or message happens once. A repeat gets the first result back. A lost reply
+  is looked up with your `check` function instead of being retried, and the model is never told "failed" unless it is
+  certain nothing happened. Proven by interrupting payments 4,000 times at every point: never charged twice.
+- **Spending limits that hold**, per run, per customer or across workers. Each call reserves its worst case before it
+  is sent, so 500 calls at once against $5 never spend more than $5.
 - **It keeps working when a model fails.** It retries what can pass (a busy server), and moves to the next model
   for what cannot (a wrong key), even while streaming, until the first word.
 - **Costs are always visible.** Every answer carries its tokens and price. An unknown price is shown as unknown, never
   as $0.
 - **Private data stays private.** Guardrails can hide a BVN or phone number before the text leaves your computer.
 - **Nothing is hidden.** Every model call, retry, fallback and tool call is an event you can read.
+- **Ready-made tools.** `oq.toolkit`: web search, page reading, Wikipedia in any language, arXiv, files, the time,
+  arithmetic. Results carry their sources (`result.citations`), and paid searches count in the run's budget.
+- **Agents and teams.** An `oq.Agent` with tools, typed answers and memory; a front desk that hands money questions to
+  billing; a specialist used as a tool. Any MCP server's tools plug in. The same agent runs on every provider.
 - **Free to test.** A pretend model follows your script, so your tests need no network, no key and no money.
 
 ## Install
@@ -95,6 +102,25 @@ result = shop.run("My order ORD-1001 arrived broken. Please refund it.")
 print(result.text)
 ```
 
+### An agent team that remembers the customer
+
+```python
+import orqestra as oq
+
+
+@oq.tool
+def find_order(order_id: str) -> dict:
+    """Look up an order: the item and what the customer paid."""
+    return {"item": "blender", "paid_ngn": 25000}
+
+
+billing = oq.Agent(name="billing", description="Questions about money.", tools=[find_order])
+desk = oq.Agent("openai:gpt-4o-mini", name="front_desk", instructions="Hand money questions to billing.", handoffs=[billing])
+
+print(desk.run("I'm Amaka. What did I pay for ORD-1001?", session="amaka").path)   # ('front_desk', 'billing')
+print(desk.run("What is my name?", session="amaka").output)                       # Your name is Amaka.
+```
+
 ### Several models, the cheapest first, with a spending limit
 
 ```python
@@ -115,10 +141,14 @@ print(answer.provider, answer.route_reason)
 | Where | What |
 |---|---|
 | [Quickstart](docs/quickstart.md) | your first answer in a few minutes |
-| [`examples/`](examples) | five short programs you can run |
+| [`examples/`](examples) | ten programs you can run; 09 is a travel-weather assistant and 10 a research desk (three agents, live sources, a cited report) |
+| [`apps/insight_desk`](apps/insight_desk) | a complete application: three agents answer questions about African countries from real data, compute in a Docker sandbox, wait for a person to approve, and store every trace; Streamlit UI |
 | [`notebooks/orqestra_learn.ipynb`](notebooks/orqestra_learn.ipynb) | 24 lessons, from a first call to a full shop assistant, on real models |
 | [Providers](docs/providers.md) | every provider, its key and its status |
 | [Settings file](docs/guides/yaml_config.md) | models, routing and limits in `llm.yml` |
+| [Agents](docs/guides/agents.md) | agents, teams of agents, sessions, MCP servers and limits |
+| [Toolkit](docs/guides/toolkit.md) | ready-made tools, service bundles (Tavily, Exa, Firecrawl) and provider-hosted tools |
+| [Money safety](docs/guides/money_safety.md) | payments that never happen twice, and spending limits that hold |
 | [Public API](docs/api.md) | every public name, and where it lives |
 
 ## Providers
@@ -146,7 +176,7 @@ simulated network; see [docs/providers.md](docs/providers.md) for which ones are
 
 ```bash
 uv sync                                       # install, with the development tools
-uv run pytest                                 # about 2,400 tests, offline, about a minute
+uv run pytest                                 # about 2,650 tests, offline, about four minutes
 uv run mypy --strict src/orqestra             # types
 uv run ruff check src/orqestra tests scripts examples
 uv run python scripts/sync_exports.py         # after adding a public name

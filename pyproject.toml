@@ -28,9 +28,13 @@ dependencies = [
     "pydantic>=2.6",
     "pyyaml>=6.0",
     # HTTPS that works behind an antivirus or a company network (see llm/providers/_base/tls.py)
+    "rich>=15.0.0",
     "truststore>=0.10; sys_platform == 'win32' or sys_platform == 'darwin'",
     "typing-extensions>=4.7",
 ]
+
+[project.scripts]
+orqestra = "orqestra.cli.main:main"
 
 [project.urls]
 Repository = "https://github.com/OlawoyeTaofeek/Orqestra"
@@ -45,6 +49,9 @@ together = []
 ollama = []
 # Embeddings, images, video and speech through Hugging Face's own client (chat does not need this extra):
 huggingface = ["huggingface_hub>=1.0", "numpy", "pillow"]
+# Session stores shared by workers on several machines:
+postgres = ["psycopg[binary]>=3.2", "psycopg-pool>=3.2"]
+redis = ["redis>=5"]
 # An extra is added when its feature exists, not before.
 
 # `uv sync` installs this group by default
@@ -58,7 +65,6 @@ path = "src/orqestra/__init__.py"
 packages = ["src/orqestra"]
 # Folders reserved for later stages (see ROADMAP.md). Remove a line here when its feature is built.
 exclude = [
-    "src/orqestra/agents",
     "src/orqestra/browser",
     "src/orqestra/cli",
     "src/orqestra/cloud",
@@ -71,7 +77,6 @@ exclude = [
     "src/orqestra/gateway",
     "src/orqestra/guardrails",
     "src/orqestra/integrations",
-    "src/orqestra/mcp",
     "src/orqestra/memory",
     "src/orqestra/observability",
     "src/orqestra/prompts",

@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parent.parent
 ROOT = REPO / "src" / "orqestra"
 CORE_MODULES = [
     "errors", "ids", "models", "blocks", "messages", "usage", "types", "events", "media", "protocols", "context", "settings",
-    "hooks", "serialization", "jsonschema",
+    "hooks", "serialization", "jsonschema", "stores",
 ]  # fmt: skip
 START, END = "# sync-exports:start", "# sync-exports:end"
 
@@ -44,10 +44,16 @@ PUBLIC: dict[str, tuple[str, list[str]]] = {
     "media": ("Embeddings, images, speech, transcription and video.", ["llm.media", "core.media"]),
     "providers": ("The adapters that talk to each AI company, and how to add one.", ["llm.providers", "llm.registry"]),
     "serialization": ("Saving and loading Orqestra objects, redaction and ids.", ["core.serialization", "core.ids"]),
+    "stores": ("Where budgets, side-effect records, conversations and checkpoints are kept.", ["core.stores", "storage.sqlite", "storage.postgres", "storage.redis"]),
 }
 PACKAGES = {  # public as they are: their own __init__ lists the names
+    "agents": "Agents, teams of agents (handoffs, agents as tools), sessions and history.",
+    "mcp": "Model Context Protocol: any MCP server's tools in an agent.",
     "tools": "Tools, the tool loop, permission rules and tool schemas.",
+    "toolkit": "Ready-made tools: web search, pages, Wikipedia, arXiv, files, data, time, arithmetic, HTTP APIs, bundles.",
+    "hosted": "Provider-hosted tools: web search, code execution and file search run by the model's own provider.",
     "llm": "The client and its stream objects.",
+    "observability": "See what a run is doing: a live terminal view, and the exporter interface traces will use.",
 }
 
 

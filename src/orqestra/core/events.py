@@ -113,6 +113,8 @@ __all__ = [
     "LLMRequestStarted",
     "LLMRetryScheduled",
     "LLMRouted",
+    "LLMTextDelta",
+    "EXPLICIT_ONLY_EVENTS",
     "MessageAdded",
     "ReasoningDelta",
     "RefusalDelta",
@@ -138,6 +140,9 @@ __all__ = [
     "ToolCallStart",
     "ToolCompleted",
     "ToolFailed",
+    "ToolOutcomeChecked",
+    "ToolUndone",
+    "HandoffOccurred",
     "ToolRequested",
     "ToolStarted",
     "UnknownEvent",
@@ -939,7 +944,7 @@ class StepStarted(Event):
     """One step of a run began (one loop iteration, one flow node)."""
 
     type: Literal["step.started"] = "step.started"
-    step_type: Literal["llm", "tool", "flow", "retrieval", "guardrail", "other"] = "other"
+    step_type: Literal["llm", "tool", "agent", "flow", "retrieval", "guardrail", "other"] = "other"
     name: str | None = None
     index: int | None = Field(default=None, ge=0)
     _summary_fields: ClassVar[tuple[str, ...]] = ("step_type", "name", "index")
@@ -949,7 +954,7 @@ class StepCompleted(Event):
     """A step finished successfully."""
 
     type: Literal["step.completed"] = "step.completed"
-    step_type: Literal["llm", "tool", "flow", "retrieval", "guardrail", "other"] = "other"
+    step_type: Literal["llm", "tool", "agent", "flow", "retrieval", "guardrail", "other"] = "other"
     name: str | None = None
     duration_ms: float | None = Field(default=None, ge=0)
     cached: bool = False
@@ -960,7 +965,7 @@ class StepFailed(Event):
     """A step failed."""
 
     type: Literal["step.failed"] = "step.failed"
-    step_type: Literal["llm", "tool", "flow", "retrieval", "guardrail", "other"] = "other"
+    step_type: Literal["llm", "tool", "agent", "flow", "retrieval", "guardrail", "other"] = "other"
     name: str | None = None
     error: ErrorInfo
     duration_ms: float | None = Field(default=None, ge=0)
@@ -1137,6 +1142,53 @@ class ToolFailed(Event):
     _summary_fields: ClassVar[tuple[str, ...]] = ("tool_name", "call_id", "attempt")
 
 
+class ToolOutcomeChecked(Event):
+    """Orqestra found out whether a side-effecting tool call had acted, before deciding to run it (again).
+
+    ``source`` is ``check`` when the tool's own check function was asked, ``store``
+    when the idempotency store already knew (the action completed earlier: its first
+    result is given back and the tool does not run). ``outcome``: ``done``,
+    ``not_done`` (safe to run, with the same idempotency key) or ``unknown`` (the run
+    stops with ``ToolOutcomeUnknownError``).
+    """
+
+    type: Literal["tool.outcome_checked"] = "tool.outcome_checked"
+    call_id: str
+    tool_name: str
+    idempotency_key: str
+    outcome: Literal["done", "not_done", "unknown"]
+    source: Literal["check", "store"] = "check"
+    reason: str | None = None
+    _summary_fields: ClassVar[tuple[str, ...]] = ("tool_name", "outcome", "source")
+
+
+class ToolUndone(Event):
+    """A completed side effect was reversed with its tool's ``undo`` function (or the undo failed: ``ok=False``)."""
+
+    type: Literal["tool.undone"] = "tool.undone"
+    call_id: str
+    tool_name: str
+    idempotency_key: str
+    ok: bool = True
+    error: ErrorInfo | None = None
+    _summary_fields: ClassVar[tuple[str, ...]] = ("tool_name", "ok")
+
+
+# ------------------------------------------------------------------ agents
+
+
+class HandoffOccurred(Event):
+    """One agent handed the conversation to another (``from_agent`` to ``to_agent``), with the payload it passed."""
+
+    type: Literal["agent.handoff"] = "agent.handoff"
+    from_agent: str
+    to_agent: str
+    call_id: str | None = None
+    payload_preview: str | None = None
+    history: Literal["full", "none"] = "full"
+    _summary_fields: ClassVar[tuple[str, ...]] = ("from_agent", "to_agent")
+
+
 # --------------------------------------------------------------- approvals
 
 
@@ -1231,6 +1283,25 @@ class MessageAdded(Event):
 # ------------------------------------------------------------- extensibility
 
 
+class LLMTextDelta(Event):
+    """A piece of a model's reply (or of its readable reasoning) as it streams, for live views.
+
+    High volume, so it is opt-in: it is delivered only to subscribers that name ``"llm.text.delta"`` (or this class)
+    exactly, never to wildcard subscribers such as recorders and trace exporters, and nothing emits it while no one
+    asks (``EventBus.asks_for``). While someone does, agents stream their model calls so every agent can be watched.
+    """
+
+    type: Literal["llm.text.delta"] = "llm.text.delta"
+    request_id: str
+    text: str
+    reasoning: bool = False
+    _summary_fields: ClassVar[tuple[str, ...]] = ("request_id",)
+
+
+#: Event types delivered only to subscribers that name them exactly (see ``LLMTextDelta``).
+EXPLICIT_ONLY_EVENTS: frozenset[str] = frozenset({"llm.text.delta"})
+
+
 class CustomEvent(Event):
     """An application-defined event. ``name`` identifies it; ``data`` is JSON-safe payload."""
 
@@ -1273,6 +1344,9 @@ AnyEvent = Annotated[
     | ToolStarted
     | ToolCompleted
     | ToolFailed
+    | ToolOutcomeChecked
+    | ToolUndone
+    | HandoffOccurred
     | ApprovalRequested
     | ApprovalResolved
     | GuardrailTriggered
@@ -1280,6 +1354,7 @@ AnyEvent = Annotated[
     | BudgetWarning
     | BudgetExceeded
     | MessageAdded
+    | LLMTextDelta
     | CustomEvent
     | UnknownEvent,
     Field(discriminator="type"),
@@ -1400,6 +1475,9 @@ class Subscription:
         return self._active
 
     def wants(self, event: Event) -> bool:
+        if event.type in EXPLICIT_ONLY_EVENTS and event.type not in self._patterns:
+            return False
+
         if self._patterns and not any(_pattern_matches(p, event.type) for p in self._patterns):
             return False
 
@@ -1561,6 +1639,10 @@ class EventBus:
         log._subscription = self.subscribe(log, *types, name="event-log")
 
         return log
+
+    def asks_for(self, event_type: str) -> bool:
+        """Whether an active subscriber names ``event_type`` exactly (used to emit opt-in events only when wanted)."""
+        return any(event_type in subscription._patterns for subscription in self._state.snapshot())
 
     @property
     def subscriber_count(self) -> int:

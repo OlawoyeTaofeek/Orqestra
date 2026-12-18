@@ -28,6 +28,8 @@ llm:
       api_key: ${GEMINI_API_KEY}
     - id: local
       model: ollama:llama3.2
+      input_cost_per_mtok: 0      # it runs on your computer: say so, or a cost limit refuses a model with no price
+      output_cost_per_mtok: 0
 
   routing:
     strategy: cost              # cost: the cheapest for each question first | priority: the order above
@@ -40,6 +42,11 @@ llm:
   fallback:
     order: cost                 # which model next after a failure: cost | priority | [fast, backup]
     cooldown: 60                # skip a failed model for this many seconds
+
+budget:                         # limits for every run this client starts by itself
+  max_cost_usd: 1.0
+  max_llm_calls: 20
+  unpriced: block               # a model with no known price: block (default) or allow (count its tokens only)
 ```
 
 ```python
@@ -52,8 +59,9 @@ print(answer.provider, answer.route_reason)
 
 `llm.example.yml` in the repository shows every option with a comment.
 
-**Spending limits are set in code for now**, per run: `oq.RunContext(budget=oq.Budget(max_cost_usd=1.0))`. A `budget:`
-section in the file is read but not yet applied to calls.
+**The `budget:` section** applies to every run the client starts by itself: `llm.chat(...)` without a `context`, and
+each `ToolLoop` run. A `RunContext` you pass keeps its own budget. Each call reserves its worst case before it is
+sent, so the limits hold even for calls running at the same time; see [money safety](money_safety.md).
 
 ## Rules that protect you
 

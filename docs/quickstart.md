@@ -99,6 +99,9 @@ thinking. Orqestra logs a warning that says so. Give such models 1,000 tokens or
 
 ## Next
 
-- [`examples/`](../examples): typed data, approvals before refunds, several models with a spending limit.
+- [`examples/`](../examples): typed data, approvals before refunds, several models with a spending limit, a team of
+  agents, MCP tools.
+- [Agents](guides/agents.md): agents with tools and memory, teams of agents, MCP servers.
+- [Money safety](guides/money_safety.md): payments that never happen twice, spending limits that hold.
 - [`notebooks/orqestra_learn.ipynb`](../notebooks/orqestra_learn.ipynb): 24 lessons, each explained.
 - [Public API](api.md): every name and where it lives.

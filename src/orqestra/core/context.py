@@ -15,8 +15,11 @@ Contents
 ``ToolCallContext``    What a running tool sees: call id, attempt and a stable
                        idempotency key. Satisfies the ``ToolContext`` protocol.
 ``Budget``             Cost / token / call limits, thread-safe, with a warning
-                       threshold and an optional parent (a tenant budget above
-                       a run budget).
+                       threshold, an optional parent (a tenant budget above
+                       a run budget) and a ``BudgetStore`` to share it between
+                       workers. ``BudgetHold`` reserves one call's worst case.
+``SideEffect``         A side-effecting tool call that happened, kept on the run
+                       so it can be audited or undone.
 ``CancellationToken``  Cooperative cancel signal with children and callbacks.
 ``SystemClock``        The real clock. ``FakeClock`` is a manual one for tests:
                        ``sleep`` advances time instantly, so retry-backoff tests
@@ -28,10 +31,11 @@ Contents
 
 Design rules
 ------------
-* **Limits are checked before work, not after.** ``check()`` runs before each
-  model or tool call. The call that crosses a limit completes (its cost is
-  already incurred); the next one is refused. A budget can therefore be exceeded
-  by at most one call.
+* **Limits are reserved before work, not checked after.** Each model call
+  reserves its worst-case cost and tokens before it is sent and settles to the
+  real usage afterwards, so calls running in parallel cannot overspend: a budget
+  is exceeded by at most the error of the prompt-size estimate. Tool calls are
+  counted atomically before they run.
 * **Spans share run state.** ``child()`` creates a new span id under the current
   one, but the budget, usage total, cancellation and step counter are shared, so
   parallel tool calls cannot each spend "the whole budget".
@@ -48,30 +52,35 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import inspect
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from .errors import (
     AgentTimeoutError,
     BudgetExceededError,
     OperationCancelledError,
+    PricingUnavailableError,
     RunStateError,
 )
 from .events import BudgetWarning, Event, EventBus
 from .ids import idempotency_key, new_run_id, new_span_id, new_step_id, new_trace_id
 from .messages import ToolCall
-from .protocols import Clock
+from .protocols import BudgetStore, Clock
 from .usage import Usage
 
 __all__ = [
     "Budget",
+    "BudgetHold",
     "CancellationToken",
     "FakeClock",
     "RunContext",
+    "SideEffect",
     "SystemClock",
     "ToolCallContext",
     "current_run_context",
@@ -238,19 +247,110 @@ class CancellationToken:
 # BUDGET
 # ============================================================================
 
+_COUNTERS = ("cost_usd", "input_tokens", "output_tokens", "total_tokens", "llm_calls", "tool_calls")
+
+UnpricedPolicy = Literal["block", "allow"]
+
+
+class BudgetHold:
+    """Money and tokens reserved for one model call, on a budget and every parent above it.
+
+    ``LLM`` takes a hold before it sends a request and settles it with the real usage
+    afterwards, so calls running in parallel cannot all spend the same remaining
+    money. ``settle`` and ``release`` each act once; later calls do nothing.
+
+    Attributes:
+        cost_usd: The worst-case cost reserved (``None`` when the price is unknown).
+        output_tokens: The output tokens reserved: the call must not ask for more.
+    """
+
+    __slots__ = ("_done", "_holds", "_spend", "cost_usd", "output_tokens")
+
+    def __init__(self, holds: list[tuple[Budget, str | None]], *, cost_usd: float | None, output_tokens: int, spend: bool = False) -> None:
+        self._holds = holds
+        self._done = False
+        self._spend = spend  # money for something that is not a model call (a paid search): no call or tokens counted
+        self.cost_usd = cost_usd
+        self.output_tokens = output_tokens
+
+    def settle(self, usage: Usage) -> None:
+        """Replace the reservation with what the call really used."""
+        if self._done:
+            return
+
+        self._done = True
+        amounts = {"cost_usd": usage.cost_usd or 0.0} if self._spend else _usage_amounts(usage)
+
+        for budget, hold in self._holds:
+            budget._commit(amounts, hold)
+
+    def release(self) -> None:
+        """Drop the reservation: the call did not happen or used nothing."""
+        if self._done:
+            return
+
+        self._done = True
+
+        for budget, hold in self._holds:
+            if hold is not None:
+                budget.store.commit(budget.name, {}, hold=hold)
+
+    def __repr__(self) -> str:
+        state = "done" if self._done else "held"
+        cost = "unknown" if self.cost_usd is None else f"${self.cost_usd:.6f}"
+
+        return f"BudgetHold({state}, cost={cost}, output_tokens={self.output_tokens})"
+
+
+def _usage_amounts(usage: Usage) -> dict[str, float]:
+    amounts: dict[str, float] = {
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "total_tokens": usage.input_tokens + usage.output_tokens,
+        "llm_calls": 1,
+    }
+
+    if usage.cost_usd is None:
+        amounts["unpriced_calls"] = 1
+    else:
+        amounts["cost_usd"] = usage.cost_usd
+
+    return amounts
+
 
 class Budget:
-    """Spending limits for a run, a user or a tenant. Thread-safe.
+    """Spending limits for a run, a user or a tenant. Thread-safe, and shareable between workers.
 
     Any limit left as ``None`` is unlimited. ``warn_at`` is the fraction of
     ``max_cost_usd`` at which one warning is produced.
 
+    **Limits hold even for calls running at the same time.** Before each model call
+    the client reserves its worst-case cost and tokens (the prompt's estimated size,
+    and ``max_tokens`` or the model's output limit); the call is refused if that does
+    not fit in what is left. After it, the reservation is replaced by the real usage.
+    A call without ``max_tokens`` is given a ``max_tokens`` the budget can still pay
+    for. So a budget is never exceeded by more than the error of the prompt-size
+    estimate.
+
     A budget may have a ``parent`` (for example a tenant's monthly budget above a
-    run's budget): usage is recorded on both and ``check()`` enforces both.
+    run's budget): usage is recorded on both and both limits are enforced.
+
+    Args:
+        max_cost_usd, max_input_tokens, max_output_tokens, max_total_tokens, max_llm_calls, max_tool_calls: Limits.
+        warn_at: Fraction of ``max_cost_usd`` that triggers one ``BudgetWarning``.
+        name: The budget's name. Required (and unique) when ``store`` is shared.
+        parent: A budget above this one.
+        store: Where the counters live (``BudgetStore``). One process by default; pass
+            ``orqestra.stores.SQLiteBudgetStore`` (or Redis later) to share the budget between workers.
+        unpriced: What to do with a call whose price is unknown when ``max_cost_usd`` is set:
+            ``"block"`` (default: a limit that cannot be checked is not a limit) or ``"allow"``
+            (count its tokens, not its cost).
+        hold_ttl: Seconds after which a reservation left by a crashed worker stops counting.
 
     Example:
         >>> budget = Budget(max_cost_usd=0.50, max_llm_calls=20)
         >>> ctx = RunContext(budget=budget)
+        >>> shared = Budget(max_cost_usd=100, name="tenant:acme", store=SQLiteBudgetStore("budgets.db"))
     """
 
     def __init__(
@@ -265,6 +365,9 @@ class Budget:
         warn_at: float = 0.8,
         name: str = "run",
         parent: Budget | None = None,
+        store: BudgetStore | None = None,
+        unpriced: UnpricedPolicy = "block",
+        hold_ttl: float = 600.0,
     ) -> None:
         for label, value in (
             ("max_cost_usd", max_cost_usd),
@@ -280,6 +383,18 @@ class Budget:
         if not 0 < warn_at <= 1:
             raise ValueError("warn_at must be in (0, 1].")
 
+        if unpriced not in ("block", "allow"):
+            raise ValueError("unpriced must be 'block' or 'allow'.")
+
+        if hold_ttl <= 0:
+            raise ValueError("hold_ttl must be positive.")
+
+        if store is not None and name == "run":
+            raise ValueError(
+                "A budget kept in a shared store needs its own name (for example name='tenant:acme' or "
+                "name=f'user:{user_id}'), so it does not share counters with every other budget."
+            )
+
         self.name = name
         self.parent = parent
         self.warn_at = warn_at
@@ -289,59 +404,262 @@ class Budget:
         self.max_total_tokens = max_total_tokens
         self.max_llm_calls = max_llm_calls
         self.max_tool_calls = max_tool_calls
+        self.unpriced: UnpricedPolicy = unpriced
+        self.hold_ttl = hold_ttl
+        self.store: BudgetStore = store if store is not None else _local_store()
         self._lock = threading.Lock()
-        self.cost_usd = 0.0
-        self.input_tokens = 0
-        self.output_tokens = 0
-        self.llm_calls = 0
-        self.tool_calls = 0
-        self.unpriced_calls = 0
         self._warned = False
 
-    # ------------------------------------------------------------- recording
+    # ------------------------------------------------------------- counters
+    def _used(self) -> dict[str, float]:
+        return self.store.totals(self.name)[0]
+
+    @property
+    def cost_usd(self) -> float:
+        """Dollars spent (calls with an unknown price add nothing)."""
+        return self._used().get("cost_usd", 0.0)
+
+    @property
+    def input_tokens(self) -> int:
+        return int(self._used().get("input_tokens", 0))
+
+    @property
+    def output_tokens(self) -> int:
+        return int(self._used().get("output_tokens", 0))
+
+    @property
+    def total_tokens(self) -> int:
+        used = self._used()
+
+        return int(used.get("input_tokens", 0) + used.get("output_tokens", 0))
+
+    @property
+    def llm_calls(self) -> int:
+        return int(self._used().get("llm_calls", 0))
+
+    @property
+    def tool_calls(self) -> int:
+        return int(self._used().get("tool_calls", 0))
+
+    @property
+    def unpriced_calls(self) -> int:
+        """Model calls whose price was unknown (their cost is not in ``cost_usd``)."""
+        return int(self._used().get("unpriced_calls", 0))
+
+    def chain(self) -> list[Budget]:
+        """This budget and every parent above it, nearest first."""
+        budgets: list[Budget] = []
+        budget: Budget | None = self
+
+        while budget is not None:
+            budgets.append(budget)
+            budget = budget.parent
+
+        return budgets
+
+    # ------------------------------------------------------------ recording
+    def _commit(self, amounts: Mapping[str, float], hold: str | None) -> None:
+        self.store.commit(self.name, amounts, hold=hold)
+
     def record_usage(self, usage: Usage) -> None:
-        """Add one model call's usage (also to the parent budget)."""
-        with self._lock:
-            self.input_tokens += usage.input_tokens
-            self.output_tokens += usage.output_tokens
-            self.llm_calls += 1
+        """Add one model call's usage (also to the parent budget). Use a ``BudgetHold`` for calls you reserved."""
+        amounts = _usage_amounts(usage)
 
-            if usage.cost_usd is None:
-                self.unpriced_calls += 1
-            else:
-                self.cost_usd += usage.cost_usd
-
-        if self.parent is not None:
-            self.parent.record_usage(usage)
+        for budget in self.chain():
+            budget._commit(amounts, None)
 
     def record_tool_call(self) -> None:
-        with self._lock:
-            self.tool_calls += 1
+        """Count one tool call on this budget and its parents, atomically.
 
-        if self.parent is not None:
-            self.parent.record_tool_call()
+        Raises:
+            BudgetExceededError: ``max_tool_calls`` is used up here or on a parent (nothing is counted then).
+        """
+        taken: list[tuple[Budget, str | None]] = []
+
+        for budget in self.chain():
+            limits = {} if budget.max_tool_calls is None else {"tool_calls": float(budget.max_tool_calls)}
+            hold = budget.store.reserve(budget.name, {"tool_calls": 1}, limits, ttl_seconds=budget.hold_ttl) if limits else None
+
+            if limits and hold is None:
+                for done, done_hold in taken:
+                    done.store.commit(done.name, {}, hold=done_hold)
+
+                assert budget.max_tool_calls is not None
+                raise BudgetExceededError(
+                    f"Budget '{budget.name}' allows {budget.max_tool_calls} tool calls and they are used up.",
+                    budget="tool_calls",
+                    limit=float(budget.max_tool_calls),
+                    used=float(budget.tool_calls),
+                )
+
+            taken.append((budget, hold))
+
+        for budget, hold in taken:
+            budget._commit({"tool_calls": 1}, hold)
+
+    # ---------------------------------------------------------- reservation
+    def _limit_map(self) -> dict[str, float]:
+        return {name: float(limit) for name, limit, _ in self._limits() if limit is not None}
+
+    def remaining(self) -> dict[str, float]:
+        """What is left of every limit, after spending and live reservations, over this budget and its parents.
+
+        Only limits that are set appear; the smallest value wins when a parent limits the same counter.
+        """
+        left: dict[str, float] = {}
+
+        for budget in self.chain():
+            limits = budget._limit_map()
+
+            if not limits:
+                continue
+
+            used, held = budget.store.totals(budget.name)
+
+            for counter, limit in limits.items():
+                value = max(limit - used.get(counter, 0.0) - held.get(counter, 0.0), 0.0)
+                left[counter] = min(value, left.get(counter, value))
+
+        return left
+
+    def blocks_unpriced(self) -> Budget | None:
+        """The first budget in the chain that has a cost limit and refuses calls of unknown price, if any."""
+        return next((b for b in self.chain() if b.max_cost_usd is not None and b.unpriced == "block"), None)
+
+    def reserve(self, *, cost_usd: float | None, input_tokens: int, output_tokens: int, label: str = "") -> BudgetHold:
+        """Reserve one model call's worst case on this budget and its parents, atomically.
+
+        Args:
+            cost_usd: The worst-case cost (``None``: the price is unknown).
+            input_tokens: The prompt's estimated size.
+            output_tokens: The most tokens the answer may use.
+            label: Names the model in error messages.
+
+        Raises:
+            BudgetExceededError: It does not fit in what is left (nothing is reserved then).
+            PricingUnavailableError: The price is unknown and a budget with a cost limit is set to ``unpriced="block"``.
+        """
+        if cost_usd is None and (strict := self.blocks_unpriced()) is not None:
+            raise PricingUnavailableError(
+                f"Budget '{strict.name}' has a cost limit, but the price of {label or 'this model'} is unknown, so the "
+                "limit cannot be kept. Give the model a price (input_cost_per_mtok and output_cost_per_mtok), or create "
+                "the budget with unpriced='allow' to count its tokens only."
+            )
+
+        amounts: dict[str, float] = {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
+            "llm_calls": 1,
+        }
+
+        if cost_usd is not None:
+            amounts["cost_usd"] = cost_usd
+
+        holds: list[tuple[Budget, str | None]] = []
+
+        for budget in self.chain():
+            limits = budget._limit_map()
+            limits.pop("tool_calls", None)
+            hold = budget.store.reserve(budget.name, amounts, limits, ttl_seconds=budget.hold_ttl) if limits else None
+
+            if limits and hold is None:
+                for done, done_hold in holds:
+                    if done_hold is not None:
+                        done.store.commit(done.name, {}, hold=done_hold)
+
+                raise budget._refusal(amounts, limits)
+
+            holds.append((budget, hold))
+
+        return BudgetHold(holds, cost_usd=cost_usd, output_tokens=output_tokens)
+
+    def reserve_spend(self, cost_usd: float, *, label: str = "") -> BudgetHold:
+        """Reserve money for something that is not a model call (a paid search or crawl), on this budget and its parents.
+
+        Settle the hold with ``Usage(cost_usd=...)`` after the call, or release it if nothing was charged.
+
+        Raises:
+            BudgetExceededError: It does not fit in what is left (nothing is reserved then).
+        """
+        if cost_usd < 0:
+            raise ValueError("cost_usd cannot be negative.")
+
+        amounts = {"cost_usd": cost_usd}
+        holds: list[tuple[Budget, str | None]] = []
+
+        for budget in self.chain():
+            limits = {key: value for key, value in budget._limit_map().items() if key == "cost_usd"}
+            hold = budget.store.reserve(budget.name, amounts, limits, ttl_seconds=budget.hold_ttl) if limits else None
+
+            if limits and hold is None:
+                for done, done_hold in holds:
+                    if done_hold is not None:
+                        done.store.commit(done.name, {}, hold=done_hold)
+
+                raise budget._refusal(amounts, limits, what=label or "this paid call")
+
+            holds.append((budget, hold))
+
+        return BudgetHold(holds, cost_usd=cost_usd, output_tokens=0, spend=True)
+
+    def _refusal(self, amounts: Mapping[str, float], limits: Mapping[str, float], *, what: str = "") -> BudgetExceededError:
+        used, held = self.store.totals(self.name)
+
+        for counter in _COUNTERS:
+            if counter not in limits:
+                continue
+
+            limit = limits[counter]
+            taken = used.get(counter, 0.0) + held.get(counter, 0.0)
+
+            if taken + amounts.get(counter, 0.0) <= limit + 1e-9:
+                continue
+
+            need = amounts.get(counter, 0.0)
+            left = max(limit - taken, 0.0)
+
+            if counter == "cost_usd":
+                text = (
+                    f"Budget '{self.name}' cannot cover this call: it may cost up to ${need:.6f} and ${left:.6f} is left of "
+                    f"${limit:g} (spent ${used.get(counter, 0.0):.6f}, ${held.get(counter, 0.0):.6f} reserved by calls in progress). "
+                    + (f"{what[:1].upper()}{what[1:]} was not sent; raise the limit to allow it." if what else "Lower max_tokens or raise the limit.")
+                )
+            else:
+                text = (
+                    f"Budget '{self.name}' cannot cover this call: {counter} would need {need:g} and {left:g} is left of {limit:g}."
+                )
+
+            return BudgetExceededError(text, budget=counter, limit=limit, used=used.get(counter, 0.0))
+
+        return BudgetExceededError(f"Budget '{self.name}' cannot cover this call.")  # pragma: no cover - a store refused a fitting call
+
+    def reset(self) -> None:
+        """Forget everything this budget has spent and reserved (its parents keep theirs)."""
+        self.store.reset(self.name)
+
+        with self._lock:
+            self._warned = False
 
     # ---------------------------------------------------------------- limits
     @property
-    def total_tokens(self) -> int:
-        return self.input_tokens + self.output_tokens
-
-    @property
     def remaining_cost_usd(self) -> float | None:
-        """Cost still available (``None`` if no cost limit); never negative."""
+        """Cost still available (``None`` if no cost limit); never negative. Reservations are not subtracted."""
         if self.max_cost_usd is None:
             return None
 
         return max(self.max_cost_usd - self.cost_usd, 0.0)
 
     def _limits(self) -> list[tuple[str, float | None, float]]:
+        used = self._used()
+
         return [
-            ("cost_usd", self.max_cost_usd, self.cost_usd),
-            ("input_tokens", self.max_input_tokens, self.input_tokens),
-            ("output_tokens", self.max_output_tokens, self.output_tokens),
-            ("total_tokens", self.max_total_tokens, self.total_tokens),
-            ("llm_calls", self.max_llm_calls, self.llm_calls),
-            ("tool_calls", self.max_tool_calls, self.tool_calls),
+            ("cost_usd", self.max_cost_usd, used.get("cost_usd", 0.0)),
+            ("input_tokens", self.max_input_tokens, used.get("input_tokens", 0.0)),
+            ("output_tokens", self.max_output_tokens, used.get("output_tokens", 0.0)),
+            ("total_tokens", self.max_total_tokens, used.get("input_tokens", 0.0) + used.get("output_tokens", 0.0)),
+            ("llm_calls", self.max_llm_calls, used.get("llm_calls", 0.0)),
+            ("tool_calls", self.max_tool_calls, used.get("tool_calls", 0.0)),
         ]
 
     def exceeded(self) -> tuple[str, float, float] | None:
@@ -350,10 +668,9 @@ class Budget:
         A limit counts as reached when usage is at or above it, so a budget of 3
         calls allows exactly 3. Parent budgets are included.
         """
-        with self._lock:
-            for name, limit, used in self._limits():
-                if limit is not None and used >= limit:
-                    return name, float(limit), float(used)
+        for name, limit, used in self._limits():
+            if limit is not None and used >= limit:
+                return name, float(limit), float(used)
 
         return self.parent.exceeded() if self.parent is not None else None
 
@@ -368,30 +685,34 @@ class Budget:
 
     def consume_warning(self) -> BudgetWarning | None:
         """A ``BudgetWarning`` the first time spend crosses ``warn_at`` of the cost limit, then ``None``."""
-        with self._lock:
-            if self._warned or self.max_cost_usd is None or self.max_cost_usd <= 0:
-                return None
+        if self.max_cost_usd is None or self.max_cost_usd <= 0:
+            return None
 
-            if self.cost_usd < self.max_cost_usd * self.warn_at:
+        spent = self.cost_usd
+
+        with self._lock:
+            if self._warned or spent < self.max_cost_usd * self.warn_at:
                 return None
 
             self._warned = True
 
-            return BudgetWarning(scope=self.name, limit_usd=self.max_cost_usd, spent_usd=self.cost_usd)
+        return BudgetWarning(scope=self.name, limit_usd=self.max_cost_usd, spent_usd=spent)
 
     def snapshot(self) -> dict[str, Any]:
-        """Current usage and limits as a JSON-safe dict."""
-        with self._lock:
-            return {
-                "name": self.name,
-                "cost_usd": self.cost_usd,
-                "input_tokens": self.input_tokens,
-                "output_tokens": self.output_tokens,
-                "llm_calls": self.llm_calls,
-                "tool_calls": self.tool_calls,
-                "unpriced_calls": self.unpriced_calls,
-                "limits": {name: limit for name, limit, _ in self._limits() if limit is not None},
-            }
+        """Current usage, reservations and limits as a JSON-safe dict."""
+        used, held = self.store.totals(self.name)
+
+        return {
+            "name": self.name,
+            "cost_usd": used.get("cost_usd", 0.0),
+            "input_tokens": int(used.get("input_tokens", 0)),
+            "output_tokens": int(used.get("output_tokens", 0)),
+            "llm_calls": int(used.get("llm_calls", 0)),
+            "tool_calls": int(used.get("tool_calls", 0)),
+            "unpriced_calls": int(used.get("unpriced_calls", 0)),
+            "reserved": {k: v for k, v in held.items() if v},
+            "limits": {name: limit for name, limit, _ in self._limits() if limit is not None},
+        }
 
     def __repr__(self) -> str:
         limits = {name: limit for name, limit, _ in self._limits() if limit is not None}
@@ -399,9 +720,45 @@ class Budget:
         return f"Budget({self.name!r}, cost_usd={self.cost_usd:.6f}, tokens={self.total_tokens}, limits={limits})"
 
 
+def _local_store() -> BudgetStore:
+    from .stores import InMemoryBudgetStore  # stores imports this module's siblings only; deferred to keep import order simple
+
+    return InMemoryBudgetStore()
+
+
 # ============================================================================
 # RUN CONTEXT
 # ============================================================================
+
+
+@dataclass(frozen=True, slots=True)
+class SideEffect:
+    """One side-effecting tool call: what was done, with which key, and what came back.
+
+    The tool executor records each one that completes on the run
+    (``RunContext.side_effects``), and gives one to a tool's ``check`` and
+    ``undo`` functions.
+
+    Attributes:
+        tool_name: The tool that acted.
+        arguments: The arguments it acted with.
+        idempotency_key: The key the action was (or will be) sent with.
+        call_id: The model's tool call id.
+        run_id: The run it belongs to.
+        result: What the tool returned (``None`` when a ``check`` is still finding out).
+    """
+
+    tool_name: str
+    arguments: Mapping[str, Any]
+    idempotency_key: str
+    call_id: str = ""
+    run_id: str | None = None
+    result: Any = None
+
+    @property
+    def undo_key(self) -> str:
+        """The idempotency key to send with the reverse action, so an undo also happens once."""
+        return f"{self.idempotency_key}:undo"
 
 
 class _Shared:
@@ -412,6 +769,7 @@ class _Shared:
         self.usage = Usage()
         self.step = 0
         self.step_id: str | None = None
+        self.side_effects: list[SideEffect] = []
 
 
 _CURRENT: contextvars.ContextVar[RunContext | None] = contextvars.ContextVar("orqestra_run_context", default=None)
@@ -430,6 +788,11 @@ class RunContext:
         cancel: Cancellation token (a new one by default).
         timeout: Seconds the whole run may take, measured on ``clock``.
         attributes: Labels stamped on every event (tenant, environment ...).
+        deps: Your application's own objects for this run (a database handle, the signed-in customer, a typed state
+            object). Tools read it as ``ctx.deps``; it is never sent to the model and never put in events.
+        secrets: Where tools get keys for this run, for apps where each customer brings their own: a function taking
+            a variable name (``"TAVILY_API_KEY"``) and returning the key or ``None`` (it may be async). Shared by every
+            span of the run; never sent to the model and never put in events. Read with ``await ctx.secret(name)``.
 
     Example:
         >>> ctx = RunContext(agent="support-bot", budget=Budget(max_cost_usd=1.0), timeout=60)
@@ -452,6 +815,8 @@ class RunContext:
         cancel: CancellationToken | None = None,
         timeout: float | None = None,
         attributes: Mapping[str, Any] | None = None,
+        deps: Any = None,
+        secrets: Callable[[str], Any] | None = None,
     ) -> None:
         if timeout is not None and timeout <= 0:
             raise ValueError("timeout must be positive.")
@@ -468,24 +833,52 @@ class RunContext:
         self.cancel = cancel if cancel is not None else CancellationToken()
         self.timeout = timeout
         self.attributes: dict[str, Any] = dict(attributes or {})
+        self.deps = deps
+        self.secrets = secrets
         self.started_at = self.clock.now()
         self._started = self.clock.monotonic()
         self._deadline = None if timeout is None else self._started + timeout
         self._shared = _Shared()
 
     # ------------------------------------------------------------- spans
-    def child(self) -> RunContext:
+    def child(self, *, timeout: float | None = None) -> RunContext:
         """A context for a nested span: new ``span_id`` whose parent is this span.
 
         Budget, usage total, cancellation, deadline, bus, clock and the step
-        counter are shared with this context.
+        counter are shared with this context. ``timeout`` gives the nested part
+        its own, shorter deadline (the earlier of the two applies).
         """
+        if timeout is not None and timeout <= 0:
+            raise ValueError("timeout must be positive.")
+
         other = RunContext.__new__(RunContext)
         other.__dict__.update(self.__dict__)
         other.span_id = new_span_id()
         other.parent_span_id = self.span_id
 
+        if timeout is not None:
+            deadline = self.clock.monotonic() + timeout
+            other._deadline = deadline if self._deadline is None else min(deadline, self._deadline)
+            other.timeout = timeout
+
         return other
+
+    async def secret(self, name: str) -> str | None:
+        """The key ``name`` from this run's ``secrets`` resolver, or ``None`` (no resolver, or it has none)."""
+        if self.secrets is None:
+            return None
+
+        value = self.secrets(name)
+
+        if inspect.isawaitable(value):
+            value = await value
+
+        if value is None:
+            return None
+
+        text = value.get_secret_value() if hasattr(value, "get_secret_value") else str(value)
+
+        return text.strip() or None
 
     @contextmanager
     def span(self) -> Iterator[RunContext]:
@@ -515,6 +908,14 @@ class RunContext:
     def step_id(self) -> str | None:
         """Id of the current step (``None`` before the first ``begin_step``)."""
         return self._shared.step_id
+
+    def continue_from_step(self, step: int) -> None:
+        """Set the step count of a resumed run to where it stopped, so step-based ids (tool idempotency keys) match."""
+        if step < 0:
+            raise ValueError("step cannot be negative.")
+
+        with self._shared.lock:
+            self._shared.step = max(self._shared.step, step)
 
     def begin_step(self) -> str:
         """Start a new step; returns its id. Events emitted afterwards carry it."""
@@ -584,18 +985,23 @@ class RunContext:
         """Total usage recorded for the run so far."""
         return self._shared.usage
 
-    def record_usage(self, usage: Usage) -> Usage:
+    def record_usage(self, usage: Usage, *, hold: BudgetHold | None = None) -> Usage:
         """Add a model call's usage to the run total and the budget.
 
-        Emits a ``BudgetWarning`` the first time spend crosses the warning
-        threshold. Returns the new run total.
+        ``hold`` is the call's reservation (from ``reserve``): it is settled with
+        ``usage`` instead of adding it again. Emits a ``BudgetWarning`` the first
+        time spend crosses the warning threshold. Returns the new run total.
         """
         with self._shared.lock:
             self._shared.usage = self._shared.usage + usage
             total = self._shared.usage
 
-        if self.budget is not None:
+        if hold is not None:
+            hold.settle(usage)
+        elif self.budget is not None:
             self.budget.record_usage(usage)
+
+        if self.budget is not None:
             warning = self.budget.consume_warning()
 
             if warning is not None:
@@ -603,18 +1009,77 @@ class RunContext:
 
         return total
 
+    def reserve_spend(self, cost_usd: float, *, label: str = "") -> BudgetHold | None:
+        """Reserve money for a paid call that is not a model call (``None`` when the run has no budget).
+
+        Raises:
+            BudgetExceededError: It does not fit in what is left.
+        """
+        if self.budget is None:
+            return None
+
+        return self.budget.reserve_spend(cost_usd, label=label)
+
+    def record_spend(self, cost_usd: float, *, hold: BudgetHold | None = None) -> None:
+        """Add money spent outside model calls (a paid search) to the run's usage and budget."""
+        usage = Usage(cost_usd=cost_usd)
+
+        with self._shared.lock:
+            self._shared.usage = self._shared.usage + usage
+
+        if hold is not None:
+            hold.settle(usage)
+        elif self.budget is not None:
+            for budget in self.budget.chain():
+                budget._commit({"cost_usd": cost_usd}, None)
+
+    def reserve(self, *, cost_usd: float | None, input_tokens: int, output_tokens: int, label: str = "") -> BudgetHold | None:
+        """Reserve one model call's worst case on the run's budget (``None`` when the run has no budget).
+
+        Raises:
+            BudgetExceededError, PricingUnavailableError: See ``Budget.reserve``.
+        """
+        if self.budget is None:
+            return None
+
+        return self.budget.reserve(cost_usd=cost_usd, input_tokens=input_tokens, output_tokens=output_tokens, label=label)
+
+    # --------------------------------------------------------- side effects
+    @property
+    def side_effects(self) -> tuple[SideEffect, ...]:
+        """Side-effecting tool calls that completed in this run, oldest first."""
+        with self._shared.lock:
+            return tuple(self._shared.side_effects)
+
+    def record_side_effect(self, effect: SideEffect) -> None:
+        """Remember a side-effecting tool call that completed (the tool executor does this)."""
+        with self._shared.lock:
+            self._shared.side_effects.append(effect)
+
+    def forget_side_effect(self, effect: SideEffect) -> None:
+        """Drop ``effect`` from the record (it was undone)."""
+        with self._shared.lock:
+            self._shared.side_effects = [e for e in self._shared.side_effects if e is not effect]
+
     # --------------------------------------------------------------- tools
-    def tool_context(self, call: ToolCall, *, attempt: int = 1, occurrence: int = 0) -> ToolCallContext:
+    def tool_context(
+        self, call: ToolCall, *, attempt: int = 1, occurrence: int = 0, key: str | None = None
+    ) -> ToolCallContext:
         """The context a tool receives for ``call``.
 
         The idempotency key depends on the run, step, tool, arguments and
         ``occurrence`` only, so it is identical on every retry and after a
         crash-resume. ``occurrence`` distinguishes identical parallel calls.
+        ``key`` replaces it (a tool's own business key, such as ``refund:ORD-1``).
+
+        Raises:
+            BudgetExceededError: The budget's ``max_tool_calls`` is used up.
         """
         if self.budget is not None:
             self.budget.record_tool_call()
 
-        key = idempotency_key(self.run_id, call.name, call.arguments, step=self.step, occurrence=occurrence)
+        if key is None:
+            key = idempotency_key(self.run_id, call.name, call.arguments, step=self.step, occurrence=occurrence)
 
         return ToolCallContext(self, call, key, attempt)
 
@@ -669,6 +1134,11 @@ class ToolCallContext:
     def run(self) -> RunContext:
         """The enclosing run context (clock, cancellation, budget ...)."""
         return self._run
+
+    @property
+    def deps(self) -> Any:
+        """The run's ``deps``: your application's objects for this run (``None`` when none were given)."""
+        return self._run.deps
 
     def emit(self, event: Event) -> None:
         """Publish a custom event from inside the tool, stamped with the run's ids."""

@@ -515,6 +515,7 @@ def test_parallel_tool_results_share_one_user_message_and_errors_are_flagged() -
         calls[0].respond("sunny"),
         calls[1].respond("boom", is_error=True),
         user("thanks"),
+        tools=[WEATHER],
     )
     results = body["messages"][2]["content"]
 
@@ -525,11 +526,43 @@ def test_parallel_tool_results_share_one_user_message_and_errors_are_flagged() -
 
 def test_foreign_tool_call_ids_are_made_safe_consistently() -> None:
     call = ToolCall(id="call.1:abc", name="get_weather", arguments={})
-    body = wire_of(user("x"), AIMessage("", tool_calls=[call]), call.respond("ok"))
+    body = wire_of(user("x"), AIMessage("", tool_calls=[call]), call.respond("ok"), tools=[WEATHER])
 
     assert safe_id("call.1:abc") == "call_1_abc"
     assert body["messages"][1]["content"][0]["id"] == "call_1_abc"
     assert body["messages"][2]["content"][0]["tool_use_id"] == "call_1_abc"
+
+
+def test_tool_history_becomes_text_when_the_request_offers_no_tools() -> None:
+    """Anthropic refuses tool blocks without ``tools``: an agent handing over to one with no tools sends this."""
+    calls = [
+        ToolCall(id="a", name="get_weather", arguments={"city": "Lagos"}),
+        ToolCall(id="b", name="get_weather", arguments={"city": "Accra"}),
+    ]
+    body = wire_of(
+        user("Weather in Lagos and Accra?"),
+        AIMessage("Checking.", tool_calls=calls),
+        calls[0].respond({"temp_c": 31}),
+        calls[1].respond("station offline", is_error=True),
+        user("Summarise."),
+    )
+    blocks = [block for message in body["messages"] for block in message["content"]]
+
+    assert "tools" not in body
+    assert all(block["type"] == "text" for block in blocks)
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
+    texts = [block["text"] for block in blocks]
+    assert '[called the tool get_weather with {"city": "Lagos"}]' in texts
+    assert '[result of get_weather: {"temp_c": 31}]' in texts
+    assert "[error from get_weather: station offline]" in texts
+    assert texts[-1] == "Summarise."
+
+
+def test_tool_history_stays_as_tool_blocks_when_tools_are_offered() -> None:
+    call = ToolCall(id="a", name="get_weather", arguments={"city": "Lagos"})
+    body = wire_of(user("x"), AIMessage("", tool_calls=[call]), call.respond("ok"), tools=[WEATHER])
+
+    assert [b["type"] for m in body["messages"] for b in m["content"]] == ["text", "tool_use", "tool_result"]
 
 
 # =============================================================================
