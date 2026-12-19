@@ -113,6 +113,7 @@ __all__ = [
     "LLMRequestStarted",
     "LLMRetryScheduled",
     "LLMRouted",
+    "LLMContent",
     "LLMTextDelta",
     "EXPLICIT_ONLY_EVENTS",
     "MessageAdded",
@@ -1126,6 +1127,7 @@ class ToolCompleted(Event):
     is_error: bool = False
     duration_ms: float | None = Field(default=None, ge=0)
     cached: bool = False
+    cost_usd: float | None = None  # what a paid tool reported (``ToolOutput.cost_usd``); None when it costs nothing or is unknown
     _summary_fields: ClassVar[tuple[str, ...]] = ("tool_name", "call_id", "duration_ms")
 
 
@@ -1298,8 +1300,26 @@ class LLMTextDelta(Event):
     _summary_fields: ClassVar[tuple[str, ...]] = ("request_id",)
 
 
+class LLMContent(Event):
+    """What one model call was given and what it answered, in full, for trace stores that keep content.
+
+    Opt-in like ``LLMTextDelta``: delivered only to subscribers that name ``"llm.content"`` exactly, and emitted only
+    while one does, so a run that is not traced in full never builds these copies. Secrets are not removed here: the
+    subscriber redacts before storing (``oq.observability.trace`` does).
+    """
+
+    type: Literal["llm.content"] = "llm.content"
+    request_id: str
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    settings: dict[str, Any] = Field(default_factory=dict)
+    output: str | None = None
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    _summary_fields: ClassVar[tuple[str, ...]] = ("request_id",)
+
+
 #: Event types delivered only to subscribers that name them exactly (see ``LLMTextDelta``).
-EXPLICIT_ONLY_EVENTS: frozenset[str] = frozenset({"llm.text.delta"})
+EXPLICIT_ONLY_EVENTS: frozenset[str] = frozenset({"llm.text.delta", "llm.content"})
 
 
 class CustomEvent(Event):
@@ -1355,6 +1375,7 @@ AnyEvent = Annotated[
     | BudgetExceeded
     | MessageAdded
     | LLMTextDelta
+    | LLMContent
     | CustomEvent
     | UnknownEvent,
     Field(discriminator="type"),

@@ -22,7 +22,8 @@ jobs:
       - uses: astral-sh/setup-uv@v9.0.0
         with:
           python-version: "3.11"
-      - run: uv sync --locked
+      # every extra, so types and tests cover the optional backends (Redis, Postgres, Hugging Face) too
+      - run: uv sync --locked --all-extras
       - name: Lint
         run: uv run ruff check src/orqestra tests scripts examples apps
       - name: Types
@@ -46,8 +47,9 @@ jobs:
       - uses: astral-sh/setup-uv@v9.0.0
         with:
           python-version: ${{ matrix.python }}
-      - run: uv sync --locked
-      - run: uv run pytest -q -p no:cacheprovider tests apps/insight_desk/tests
+      # every extra, so types and tests cover the optional backends (Redis, Postgres, Hugging Face) too
+      - run: uv sync --locked --all-extras
+      - run: uv run pytest -q -p no:cacheprovider tests apps/insight_desk/tests apps/market_entry/tests
 
   package:
     name: Build and install the package

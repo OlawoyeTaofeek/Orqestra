@@ -171,6 +171,7 @@ __all__ = [
     "LLMAfterPayload",
     "LLMBeforeOutcome",
     "LLMBeforePayload",
+    "LLMContent",
     "LLMErrorPayload",
     "LLMFallbackTriggered",
     "LLMRequestCompleted",

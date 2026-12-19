@@ -73,7 +73,7 @@ oq.errors.RateLimitError           # everything else is in a module
 | [`oq.testing`](#oqtesting) | Test without a network, a key or a bill. | 3 |
 | [`oq.messages`](#oqmessages) | Messages and the parts inside them: text, images, files, tool calls. | 62 |
 | [`oq.types`](#oqtypes) | Requests, responses, usage and the options a call takes. | 27 |
-| [`oq.events`](#oqevents) | Everything that happens in a run, and the pieces of a stream. | 64 |
+| [`oq.events`](#oqevents) | Everything that happens in a run, and the pieces of a stream. | 65 |
 | [`oq.hooks`](#oqhooks) | Code that runs around model and tool calls, including guardrails. | 18 |
 | [`oq.context`](#oqcontext) | The run a call belongs to: budget, deadline, cancellation. | 11 |
 | [`oq.settings`](#oqsettings) | Configuration from `llm.yml`, the environment or code. | 25 |
@@ -110,7 +110,7 @@ oq.errors.RateLimitError           # everything else is in a module
 
 ### `oq.events`
 
-`AnyEvent`, `ApprovalRequested`, `ApprovalResolved`, `BudgetExceeded`, `BudgetWarning`, `CitationDelta`, `CustomEvent`, `EVENT_SCHEMA_VERSION`, `EVENT_TYPES`, `EXPLICIT_ONLY_EVENTS`, `ErrorInfo`, `Event`, `EventBus`, `EventHandler`, `EventLog`, `GuardrailTriggered`, `HandoffOccurred`, `HookExecuted`, `LLMFallbackTriggered`, `LLMRequestCompleted`, `LLMRequestFailed`, `LLMRequestStarted`, `LLMRetryScheduled`, `LLMRouted`, `LLMTextDelta`, `MessageAdded`, `ReasoningDelta`, `RefusalDelta`, `RunCancelled`, `RunCompleted`, `RunFailed`, `RunPaused`, `RunResumed`, `RunStarted`, `STREAM_EVENT_TYPES`, `StepCompleted`, `StepFailed`, `StepStarted`, `StreamAccumulator`, `StreamEnd`, `StreamErrorEvent`, `StreamEvent`, `StreamRaw`, `StreamStart`, `Subscription`, `TextDelta`, `ToolCallDelta`, `ToolCallEnd`, `ToolCallStart`, `ToolCompleted`, `ToolFailed`, `ToolOutcomeChecked`, `ToolRequested`, `ToolStarted`, `ToolUndone`, `UnknownEvent`, `UsageEvent`, `UsageLike`, `collect_stream`, `event_from_dict`, `event_from_json`, `event_to_dict`, `parse_stream_event`, `preview`
+`AnyEvent`, `ApprovalRequested`, `ApprovalResolved`, `BudgetExceeded`, `BudgetWarning`, `CitationDelta`, `CustomEvent`, `EVENT_SCHEMA_VERSION`, `EVENT_TYPES`, `EXPLICIT_ONLY_EVENTS`, `ErrorInfo`, `Event`, `EventBus`, `EventHandler`, `EventLog`, `GuardrailTriggered`, `HandoffOccurred`, `HookExecuted`, `LLMContent`, `LLMFallbackTriggered`, `LLMRequestCompleted`, `LLMRequestFailed`, `LLMRequestStarted`, `LLMRetryScheduled`, `LLMRouted`, `LLMTextDelta`, `MessageAdded`, `ReasoningDelta`, `RefusalDelta`, `RunCancelled`, `RunCompleted`, `RunFailed`, `RunPaused`, `RunResumed`, `RunStarted`, `STREAM_EVENT_TYPES`, `StepCompleted`, `StepFailed`, `StepStarted`, `StreamAccumulator`, `StreamEnd`, `StreamErrorEvent`, `StreamEvent`, `StreamRaw`, `StreamStart`, `Subscription`, `TextDelta`, `ToolCallDelta`, `ToolCallEnd`, `ToolCallStart`, `ToolCompleted`, `ToolFailed`, `ToolOutcomeChecked`, `ToolRequested`, `ToolStarted`, `ToolUndone`, `UnknownEvent`, `UsageEvent`, `UsageLike`, `collect_stream`, `event_from_dict`, `event_from_json`, `event_to_dict`, `parse_stream_event`, `preview`
 
 ### `oq.hooks`
 

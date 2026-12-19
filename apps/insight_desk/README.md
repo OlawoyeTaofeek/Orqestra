@@ -26,7 +26,7 @@ then: publish_brief  ── waits for a person ──►  approved: published, r
 - **Approved.** Publishing needs a person. The run is saved to SQLite while it waits, so the app can be closed and the
   decision made days later, in another process.
 - **Traced.** Every agent, model call and tool call is stored with time, tokens and cost (Traces tab, or
-  `python -m orqestra.cli.main traces list --db ~/.insight-desk/traces.db`).
+  `orqestra ui --open`: traces go to the store every Orqestra app shares, `~/.orqestra/orqestra.db`, under the project `insight-desk`).
 - **Budgeted.** One money limit covers the whole team for each question (default $0.30; the live runs below cost
   under one US cent each).
 
@@ -53,7 +53,7 @@ It needs:
   (`--image ... --python python3`). `--sandbox subprocess` runs the code without isolation: use it only on a machine
   you trust.
 
-Everything is kept in `~/.insight-desk`: `runs.db` (saved runs), `traces.db`, `cache/` (downloaded data), `runs/<id>/`
+Everything is kept in `~/.insight-desk`: `runs.db` (saved runs), `cache/` (downloaded data), `runs/<id>/`
 (each question's files) and `published/`.
 
 ## Tests

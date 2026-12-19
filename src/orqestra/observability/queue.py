@@ -47,14 +47,15 @@ class SpanQueue:
         self.dropped = 0
         self.failures = 0
         self.exported = 0
-        self._items: deque[Span] = deque()
+        self._items: deque[tuple[Span, bool]] = deque()  # (span, only for sinks that take updates)
         self._lock = threading.Condition()
         self._busy = False
         self._closed = False
         self._thread = threading.Thread(target=self._work, name="orqestra-trace-export", daemon=True)
         self._thread.start()
 
-    def put(self, spans: Sequence[Span]) -> None:
+    def put(self, spans: Sequence[Span], *, updates_only: bool = False) -> None:
+        """Queue ``spans``. ``updates_only``: early copies of running spans, sent only to sinks with ``accepts_updates``."""
         with self._lock:
             if self._closed:
                 return
@@ -64,7 +65,7 @@ class SpanQueue:
             if room < len(spans):
                 self.dropped += len(spans) - max(room, 0)
 
-            self._items.extend(spans[: max(room, 0)])
+            self._items.extend((span, updates_only) for span in spans[: max(room, 0)])
             self._lock.notify_all()
 
     def flush(self, timeout: float = 10.0) -> bool:
@@ -116,13 +117,20 @@ class SpanQueue:
                 self._busy = True
 
             for sink in self.sinks:
+                # An early copy of a running span goes only to sinks that replace it when it ends (``accepts_updates``).
+                live = getattr(sink, "accepts_updates", False)
+                chosen = [span for span, early in batch if live or not early]
+
+                if not chosen:
+                    continue
+
                 try:
-                    sink.export_spans(batch)
+                    sink.export_spans(chosen)
                 except Exception:
                     self.failures += 1
-                    logger.warning("Trace exporter %s failed; %d spans not sent there.", type(sink).__name__, len(batch), exc_info=True)
+                    logger.warning("Trace exporter %s failed; %d spans not sent there.", type(sink).__name__, len(chosen), exc_info=True)
 
             with self._lock:
-                self.exported += len(batch)
+                self.exported += sum(1 for _, early in batch if not early)
                 self._busy = False
                 self._lock.notify_all()

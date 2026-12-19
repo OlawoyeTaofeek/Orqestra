@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -469,7 +470,10 @@ def folder(tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize("path", ["../outside-secret.txt", "notes/../../outside-secret.txt", "C:/Windows/win.ini", "/etc/passwd"])
 def test_files_outside_the_folder_cannot_be_read(folder: Path, path: str) -> None:
-    with pytest.raises(ToolExecutionError, match="outside the folder"):
+    # On Linux and macOS "C:/Windows/win.ini" is a relative name inside the folder: refused as missing, not as outside.
+    expected = "outside the folder|does not exist" if path.startswith("C:") and sys.platform != "win32" else "outside the folder"
+
+    with pytest.raises(ToolExecutionError, match=expected):
         run(oq.toolkit.read_file(folder=folder), path=path)
 
 

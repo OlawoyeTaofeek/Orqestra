@@ -78,7 +78,7 @@ def desk(home: Path, replies: list[Any], server: DataServer) -> tuple[Desk, Fake
     fake = FakeProvider(replies, prices=oq.catalog.Price(input=0.15, output=0.6))
     llm = oq.LLM("fake:m", providers={"fake": fake}, settings=oq.Settings())
     http = httpx.Client(transport=httpx.MockTransport(server.handle))
-    return Desk(DeskConfig(home=home, sandbox="subprocess"), llm=llm, http=http), fake
+    return Desk(DeskConfig(home=home, sandbox="subprocess", traces=home / "traces.db"), llm=llm, http=http), fake
 
 
 def test_a_question_is_answered_from_real_shaped_data_paused_for_approval_and_published_once(tmp_path: Path) -> None:

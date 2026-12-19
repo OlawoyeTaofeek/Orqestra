@@ -117,7 +117,7 @@ def main() -> None:
 
         cost = f"${outcome.cost_usd:.4f}" if outcome.cost_usd is not None else "unknown"
         console.print(f"\nRun {outcome.run_id}: {outcome.status}, cost {cost}. Files: {outcome.folder}")
-        console.print(f"Trace: orqestra traces list --db {args.home / 'traces.db'}")
+        console.print(f"Trace: orqestra ui --open   (store: {config.traces_path})")
     finally:
         desk.close()
 

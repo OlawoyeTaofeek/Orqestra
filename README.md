@@ -50,6 +50,8 @@ Python 3.11 or newer.
 pip install "orqestra @ git+https://github.com/OlawoyeTaofeek/Orqestra.git"
 ```
 
+Orqestra is not on PyPI yet; `pip install orqestra` will work after the first release ([how releases are made](docs/releasing.md)).
+
 Then set the key of the provider you use, for example `OPENAI_API_KEY`. Keys are read from the environment and are
 never written in code or config files. The [provider guide](docs/providers.md) lists every provider and its variable.
 
@@ -142,6 +144,7 @@ print(answer.provider, answer.route_reason)
 |---|---|
 | [Quickstart](docs/quickstart.md) | your first answer in a few minutes |
 | [`examples/`](examples) | ten programs you can run; 09 is a travel-weather assistant and 10 a research desk (three agents, live sources, a cited report) |
+| [`apps/market_entry`](apps/market_entry) | a multi-agent application: eight agents on three providers research African markets on the web and in real data, compute in a sandbox, wait for approval, and write a checked market-entry memo; every step is visible in `orqestra ui` |
 | [`apps/insight_desk`](apps/insight_desk) | a complete application: three agents answer questions about African countries from real data, compute in a Docker sandbox, wait for a person to approve, and store every trace; Streamlit UI |
 | [`notebooks/orqestra_learn.ipynb`](notebooks/orqestra_learn.ipynb) | 24 lessons, from a first call to a full shop assistant, on real models |
 | [Providers](docs/providers.md) | every provider, its key and its status |
@@ -164,19 +167,14 @@ simulated network; see [docs/providers.md](docs/providers.md) for which ones are
 | `SCOPE.md` | the big picture: features from LangChain/LangGraph, LlamaIndex and Pydantic AI, what we do better, status and build order |
 | `ROADMAP.md` | stages, exit gates, what is built and what is not |
 | `ARCHITECTURE.md` | the rules every line of code follows |
-| `TOOLKIT_USAGE.md` | toolkit, `Agent` signature, naming decisions, open questions |
-| `HARNESS_USAGE.md` | how the deep-agent harness will look when built (design target) |
-| `TRACING_USAGE.md` | client, tracing, local and cloud configuration (design target) |
-| `TRACING_REFERENCE.md` | every tracing type, argument, return value, store schema and cloud wire format |
-| `CLOUD_ARCHITECTURE.md` | cloud design and decisions |
-| `FRAMEWORK_INTEGRATIONS.md` | later layer: trace, evaluate and deploy agents built with other frameworks (design target) |
-| `HARDENING.md` | tests that must pass before each gate |
+| `CHANGELOG.md` | what changed, release by release |
+| [docs/](docs/) | guides and the API reference |
 
 ## Develop
 
 ```bash
 uv sync                                       # install, with the development tools
-uv run pytest                                 # about 2,650 tests, offline, about four minutes
+uv run pytest                                 # about 2,950 tests, offline, a few minutes
 uv run mypy --strict src/orqestra             # types
 uv run ruff check src/orqestra tests scripts examples
 uv run python scripts/sync_exports.py         # after adding a public name

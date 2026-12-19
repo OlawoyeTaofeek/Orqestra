@@ -360,6 +360,34 @@ Read them in the terminal with `orqestra traces list` and `orqestra traces show 
 exporter given, `trace(llm)` follows `telemetry:` in `llm.yml`. The OTLP payload is tested offline. It has not been
 sent to LangSmith, Arize or Phoenix yet.
 
+### What a trace keeps, and the trace UI
+
+```python
+tracer = oq.observability.trace(
+    llm, SQLiteTraceStore("traces.db"),
+    project="support-bot", environment="production", tags=["whatsapp"],
+    capture="full",            # default: each model call's messages, tools offered and reply; "metadata": none of it
+)
+agent.run("...", session="customer-42")   # runs with one session are shown together as a conversation
+```
+
+`capture="full"` stores each model call's messages, tools, settings and reply, masked like everything else and cut at
+20,000 characters per value. Use `capture="metadata"` when prompts may hold personal data you must not keep: timings,
+tokens, cost, status and names remain. Several LLMs can share one event bus (`oq.LLM(..., bus=bus)`); trace the bus
+and a team on three providers is still one trace.
+
+Open them in a browser, offline:
+
+```bash
+orqestra ui --db traces.db          # http://127.0.0.1:7860
+```
+
+You get projects, a searchable trace list, each trace as a span tree with a waterfall, and every model call's full
+messages. Retries, fallbacks and routing reasons are shown. Approvals, handoffs and guardrails appear as spans, and
+sessions appear as conversations. There is cost and usage per model, tool and agent, and you can add scores
+(`store.add_score(trace_id, "helpful", True)` from code). The page refreshes while runs happen. It listens on
+127.0.0.1 only unless `--host` says otherwise; traces hold prompts and replies.
+
 ## A tool that ends the run
 
 ```python

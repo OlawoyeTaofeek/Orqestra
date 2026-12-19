@@ -54,6 +54,7 @@ from orqestra.core.events import (
     LLMRequestFailed,
     LLMRequestStarted,
     LLMRouted,
+    LLMContent,
     LLMTextDelta,
     ReasoningDelta,
     StreamAccumulator,
@@ -597,6 +598,9 @@ class LLM:
         if self.hooks is not None:
             response = await self.hooks.llm_after(request, response, ctx)
 
+        if ctx.bus.asks_for("llm.content"):  # a trace store keeps full content: give it the call as sent and answered
+            ctx.emit(_content(request, response))
+
         ctx.emit(LLMRequestCompleted.from_response(response))
 
         return response
@@ -967,3 +971,26 @@ async def _guarded(ctx: RunContext, awaitable: Any) -> Any:
 
 
 _ = StructuredOutputError  # re-exported for convenience in documentation
+
+
+def _content(request: ChatRequest, response: ChatResponse) -> LLMContent:
+    """The call's messages, settings and answer as plain JSON (for ``llm.content``)."""
+    from orqestra.core.messages import message_to_dict
+
+    settings = {
+        key: value
+        for key, value in {"temperature": request.temperature, "top_p": request.top_p, "max_tokens": request.max_tokens,
+                           "seed": request.seed, "stream": request.stream, "response_format": request.response_format.type}.items()
+        if value is not None
+    }
+    calls = [{"id": call.id, "name": call.name, "arguments": call.arguments} for call in response.message.tool_calls]
+
+    return LLMContent(
+        request_id=request.request_id,
+        messages=[message_to_dict(message) for message in request.messages],
+        tools=[tool.name for tool in request.tools],
+        settings=settings,
+        output=response.message.text or None,
+        tool_calls=calls,
+    )
+

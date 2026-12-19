@@ -48,6 +48,7 @@ def bus_of(target: Any) -> EventBus:
 
 def watch(target: Any, exporter: Exporter) -> Subscription:
     """Send every event on ``target``'s bus to ``exporter``. Call the returned subscription to stop."""
-    types = ("*", "llm.text.delta") if exporter.wants_text else ()
+    wanted = [name for name, wants in (("llm.text.delta", exporter.wants_text), ("llm.content", getattr(exporter, "wants_content", False))) if wants]
+    types = ("*", *wanted) if wanted else ()
 
     return bus_of(target).subscribe(exporter.export, *types, name=type(exporter).__name__)

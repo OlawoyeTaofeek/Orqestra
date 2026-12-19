@@ -28,6 +28,7 @@ load_dotenv(Path(__file__).resolve().parents[2] / "src" / ".env")
 from insight_desk import Brief, Check, Desk, DeskConfig, Outcome, draft_of
 from insight_desk.catalog import COUNTRIES, INDICATORS
 from insight_desk.data import read_saved
+from insight_desk.desk import PROJECT
 from insight_desk.live import Line, describe
 from insight_desk.models import check
 
@@ -318,7 +319,7 @@ STATUS = {"ok": "ok", "error": "bad", "paused": "warn", "unfinished": "warn", "c
 
 
 def traces_page(desk: Desk) -> None:
-    summaries = desk.traces.traces(limit=100)
+    summaries = desk.traces.traces(limit=100, project=PROJECT)  # the store is shared with other apps
 
     if not summaries:
         st.markdown("<div class='card'>No traces yet: every question is traced here, offline.</div>", unsafe_allow_html=True)

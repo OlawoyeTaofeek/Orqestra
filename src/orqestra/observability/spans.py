@@ -30,6 +30,7 @@ from orqestra.core.events import (
     Event,
     GuardrailTriggered,
     HandoffOccurred,
+    LLMContent,
     LLMFallbackTriggered,
     LLMRequestCompleted,
     LLMRequestFailed,
@@ -51,7 +52,13 @@ from orqestra.core.events import (
 )
 from orqestra.observability.redaction import DEFAULT_KEYS, scrub
 
-__all__ = ["Span", "SpanBuilder", "SpanEvent", "SpanKind", "SpanStatus"]
+__all__ = ["CONTENT_KEYS", "CaptureMode", "Span", "SpanBuilder", "SpanEvent", "SpanKind", "SpanStatus"]
+
+CaptureMode = Literal["full", "metadata"]
+
+#: Attributes that hold what was said or passed (prompts, replies, tool arguments and results). ``capture="metadata"``
+#: keeps none of them: names, timings, tokens, cost and status only.
+CONTENT_KEYS = frozenset({"input", "output", "arguments", "messages", "tool_calls", "reply", "content"})
 
 SpanKind = Literal["agent", "llm", "tool"]
 SpanStatus = Literal["running", "ok", "error", "cancelled", "unfinished", "paused"]
@@ -100,7 +107,9 @@ class _Trace:
     open: dict[str, Span] = field(default_factory=dict)  # spans still running, by id
     known: set[str] = field(default_factory=set)  # every span made in this trace (for parent lookups)
     links: dict[str, str | None] = field(default_factory=dict)  # any context span -> its parent, as seen on events
-    requests: dict[str, str] = field(default_factory=dict)  # model request id -> its span id
+    requests: dict[str, str] = field(default_factory=dict)  # request id -> its current model-call span id
+    attempts: dict[str, int] = field(default_factory=dict)  # request id -> model-call spans opened for it (fallbacks)
+    early: dict[str, list[Event]] = field(default_factory=dict)  # notes that came before their model call started
 
 
 class SpanBuilder:
@@ -110,15 +119,38 @@ class SpanBuilder:
         redact_keys: Attribute names whose values are always masked.
         max_chars: The longest string kept in an attribute (previews are already short; arguments may not be).
         max_traces: How many traces to keep state for at once (the oldest are dropped past this).
+        capture: ``"full"`` keeps prompts, replies, tool arguments and results; ``"metadata"`` keeps none of them.
+        max_content_chars: The longest message text kept from a model call's full content (``llm.content``).
     """
 
-    def __init__(self, *, redact_keys: Iterable[str] = DEFAULT_KEYS, max_chars: int = 4_000, max_traces: int = 1_000) -> None:
+    def __init__(
+        self,
+        *,
+        redact_keys: Iterable[str] = DEFAULT_KEYS,
+        max_chars: int = 4_000,
+        max_traces: int = 1_000,
+        capture: CaptureMode = "full",
+        max_content_chars: int = 20_000,
+    ) -> None:
+        if capture not in ("full", "metadata"):
+            raise ValueError("capture must be 'full' or 'metadata'.")
+
         self.redact_keys = tuple(redact_keys)
         self.max_chars = max_chars
         self.max_traces = max_traces
+        self.capture = capture
+        self.max_content_chars = max_content_chars
         self._traces: OrderedDict[str, _Trace] = OrderedDict()
+        self._opened: list[Span] = []
 
     # ----------------------------------------------------------------- public
+
+    def take_opened(self) -> list[Span]:
+        """Copies of the spans opened since the last call (status ``running``), for sinks that show live traces."""
+        opened = [span.model_copy(deep=True) for span in self._opened]
+        self._opened.clear()
+
+        return opened
 
     def add(self, event: Event) -> list[Span]:
         """Record ``event``; return the spans it ended (usually none or one)."""
@@ -147,6 +179,7 @@ class SpanBuilder:
                 ended.append(self._close(trace, span, span.end_time or span.start_time))
 
         self._traces.clear()
+        self._opened.clear()
 
         return ended
 
@@ -189,12 +222,41 @@ class SpanBuilder:
             return [self._close(trace, span, event.timestamp)]
 
         if isinstance(event, LLMRequestStarted):
-            span_id = _derived_id(event.request_id)
+            tried = trace.attempts.get(event.request_id, 0)
+            trace.attempts[event.request_id] = tried + 1
+            ended: list[Span] = []
+            failed = trace.open.get(trace.requests.get(event.request_id, ""))
+
+            if failed is not None:  # a fallback: the same request on the next model; the last try failed
+                reason = next((note for note in reversed(failed.events) if note.name == "llm.fallback.triggered"), None)
+                error = (reason.attributes.get("error") or {}) if reason is not None else {}
+                failed.status = "error"
+                failed.error = f"{error.get('code', 'failed')}: {error.get('message', '')}".strip(": ") if isinstance(error, dict) else str(error)
+                ended.append(self._close(trace, failed, event.timestamp))
+
+            span_id = _derived_id(event.request_id if tried == 0 else f"{event.request_id}:{tried}")
             trace.requests[event.request_id] = span_id
             self._open(trace, event, span_id, event.span_id, "llm", f"{event.provider}:{event.model}", {
-                "provider": event.provider, "model": event.model, "messages": event.message_count,
-                "tools": event.tool_count, "streaming": event.streaming,
+                "provider": event.provider, "model": event.model, "message_count": event.message_count,
+                "tool_count": event.tool_count, "streaming": event.streaming,
+                **({"attempt": tried + 1} if tried else {}),
             })
+            opened = trace.open.get(span_id)
+
+            for early in trace.early.pop(event.request_id, []):
+                if opened is not None:
+                    self._note(opened, early)
+
+            return ended
+
+        if isinstance(event, LLMContent):
+            span = trace.open.get(trace.requests.get(event.request_id, ""))
+
+            if span is not None and self.capture == "full":
+                content = {"messages": event.messages, "tools_offered": event.tools, "settings": event.settings,
+                           "tool_calls": event.tool_calls, "reply": event.output}
+                span.attributes.update(scrub({k: v for k, v in content.items() if v not in (None, [], {})}, keys=self.redact_keys, max_chars=self.max_content_chars))
+
             return []
 
         if isinstance(event, LLMRequestCompleted | LLMRequestFailed):
@@ -205,6 +267,8 @@ class SpanBuilder:
 
             if span is not None:
                 self._note(span, event)
+            elif event.request_id:  # routing is decided before the call starts: keep it for that span
+                trace.early.setdefault(event.request_id, []).append(event)
 
             return []
 
@@ -230,6 +294,9 @@ class SpanBuilder:
                 return []
 
             span.attributes.update(self._clean({"output": event.result_preview, "is_error": event.is_error, "cached": event.cached}))
+
+            if event.cost_usd is not None:
+                span.attributes["cost_usd"] = event.cost_usd
             span.status = "error" if event.is_error else "ok"
 
             if event.is_error:
@@ -274,6 +341,8 @@ class SpanBuilder:
 
     def _end_model_call(self, trace: _Trace, event: LLMRequestCompleted | LLMRequestFailed) -> list[Span]:
         span = trace.open.get(trace.requests.pop(event.request_id, ""))
+        trace.attempts.pop(event.request_id, None)
+        trace.early.pop(event.request_id, None)
 
         if span is None:
             return []
@@ -327,11 +396,16 @@ class SpanBuilder:
         if span_id is None or event.trace_id is None:
             return
 
+        if event.session_id is not None:
+            attributes = {**attributes, "session_id": event.session_id}
+
         trace.known.add(span_id)
-        trace.open[span_id] = Span(
+        span = Span(
             trace_id=event.trace_id, span_id=span_id, parent_span_id=self._resolve(trace, parent), run_id=event.run_id,
             kind=kind, name=name, agent=event.agent, start_time=event.timestamp, attributes=self._clean(attributes),
         )
+        trace.open[span_id] = span
+        self._opened.append(span)
 
     def _resolve(self, trace: _Trace, parent: str | None) -> str | None:
         """The nearest span that is part of the trace: context spans with no span of their own are skipped."""
@@ -370,11 +444,27 @@ class SpanBuilder:
             exclude={"event_id", "type", "timestamp", "schema_version", "run_id", "trace_id", "span_id", "parent_span_id", "session_id", "agent", "sequence", "step_id", "attributes", "decision"},
             exclude_none=True,
         )
+
+        if isinstance(event, ApprovalResolved):
+            data["decision"] = event.decision
+        elif isinstance(event, LLMRouted):  # "why this model": the order, the strategy and the reason, not every estimate
+            data["routing"] = {"strategy": event.decision.strategy, "chain": list(event.decision.chain), "reason": event.decision.reason}
+
         span.events.append(SpanEvent(name=event.type, time=event.timestamp, attributes=self._clean(data)))
 
     def _clean(self, values: dict[str, Any]) -> dict[str, Any]:
         kept = {key: value for key, value in values.items() if value is not None or key == "cost_usd"}
-        cleaned: dict[str, Any] = scrub(kept, keys=self.redact_keys, max_chars=self.max_chars)
+
+        if self.capture == "metadata" and CONTENT_KEYS & kept.keys():
+            kept = {key: value for key, value in kept.items() if key not in CONTENT_KEYS}
+            kept["content_state"] = "not_stored"
+
+        long = {key: value for key, value in kept.items() if key == "arguments"}  # tool arguments (code, queries) are content: kept whole
+        cleaned: dict[str, Any] = scrub({k: v for k, v in kept.items() if k not in long}, keys=self.redact_keys, max_chars=self.max_chars)
+
+        if long:
+            cleaned.update(scrub(long, keys=self.redact_keys, max_chars=self.max_content_chars))
+
         return cleaned
 
 

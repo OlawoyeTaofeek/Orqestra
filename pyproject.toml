@@ -27,8 +27,8 @@ dependencies = [
     "httpx>=0.27",
     "pydantic>=2.6",
     "pyyaml>=6.0",
-    # HTTPS that works behind an antivirus or a company network (see llm/providers/_base/tls.py)
     "rich>=15.0.0",
+    # HTTPS that works behind an antivirus or a company network (see llm/providers/_base/tls.py)
     "truststore>=0.10; sys_platform == 'win32' or sys_platform == 'darwin'",
     "typing-extensions>=4.7",
 ]
@@ -37,6 +37,9 @@ dependencies = [
 orqestra = "orqestra.cli.main:main"
 
 [project.urls]
+Homepage = "https://github.com/OlawoyeTaofeek/Orqestra"
+Documentation = "https://github.com/OlawoyeTaofeek/Orqestra/tree/main/docs"
+Changelog = "https://github.com/OlawoyeTaofeek/Orqestra/blob/main/CHANGELOG.md"
 Repository = "https://github.com/OlawoyeTaofeek/Orqestra"
 Issues = "https://github.com/OlawoyeTaofeek/Orqestra/issues"
 
@@ -66,7 +69,20 @@ packages = ["src/orqestra"]
 # Folders reserved for later stages (see ROADMAP.md). Remove a line here when its feature is built.
 exclude = [
     "src/orqestra/browser",
-    "src/orqestra/cli",
+    "src/orqestra/cli/commands/approvals.py",
+    "src/orqestra/cli/commands/config.py",
+    "src/orqestra/cli/commands/deploy.py",
+    "src/orqestra/cli/commands/doctor.py",
+    "src/orqestra/cli/commands/init.py",
+    "src/orqestra/cli/commands/login.py",
+    "src/orqestra/cli/commands/run.py",
+    "src/orqestra/cli/commands/runs.py",
+    "src/orqestra/cli/discovery.py",
+    "src/orqestra/cli/output.py",
+    "src/orqestra/cli/project.py",
+    "src/orqestra/cli/prompts.py",
+    "src/orqestra/cli/templates",
+    "src/orqestra/cli/tui",
     "src/orqestra/cloud",
     "src/orqestra/computer",
     "src/orqestra/config",
@@ -78,13 +94,15 @@ exclude = [
     "src/orqestra/guardrails",
     "src/orqestra/integrations",
     "src/orqestra/memory",
-    "src/orqestra/observability",
+    "src/orqestra/observability/exporters/cloud.py",
     "src/orqestra/prompts",
     "src/orqestra/rag",
     "src/orqestra/runtime",
     "src/orqestra/sandbox",
     "src/orqestra/triggers",
-    "src/orqestra/ui",
+    "src/orqestra/ui/api",
+    "src/orqestra/ui/auth.py",
+    "src/orqestra/ui/playground",
     "src/orqestra/utils",
     "src/orqestra/llm/hosted",
     "src/orqestra/llm/providers/azure_openai",
@@ -101,6 +119,8 @@ exclude = ["src/orqestra/cli/templates/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# tests import shared helpers as `tests.…`, also when started as `pytest` rather than `python -m pytest`
+pythonpath = ["."]
 asyncio_mode = "auto"
 # our own code must not use a name that has moved
 filterwarnings = ["error:orqestra.* moved to:DeprecationWarning"]

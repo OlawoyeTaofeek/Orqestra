@@ -7,6 +7,33 @@ every such change is listed here.
 ## [Unreleased]
 
 ### Added
+- Release workflow (`.github/workflows/release.yml`): PyPI Trusted Publishing, TestPyPI on a manual run, PyPI on a
+  GitHub release, with the tests, a tag/version check and a clean-install check first. Steps in `docs/releasing.md`.
+- The local trace UI: `orqestra ui [--db FILE] [--port 7860]` (also `orqestra.ui.TraceServer` for notebooks and
+  tests). Projects, a searchable and filterable trace list, the span tree with a waterfall, each model call's full
+  messages, offered tools and reply, routing reasons, retries and fallbacks, approvals, handoffs and guardrails drawn
+  as spans, sessions shown as conversations, cost and usage per model, tool and agent, scores added from the page, and
+  live updates while runs happen. Standard library only, offline, listens on 127.0.0.1, refuses unknown hosts
+  (DNS rebinding) and writes from other origins, and sends a strict Content-Security-Policy.
+  The page has a projects overview, metric cards, a status filter (running, ok, error, waiting), a trace drawer with
+  tree, timeline and agent-graph views, kind filters, keyboard navigation, span deep links, a formatted or JSON view,
+  and light and dark themes.
+- Live traces: a tracer also writes each span when it opens (status `running`) to sinks that declare
+  `accepts_updates` (`SQLiteTraceStore` does), and replaces it when it ends. A trace shows in the UI as soon as its
+  run starts, and its running spans grow until they finish. Sinks without `accepts_updates` (OTLP) still receive each
+  span once, finished.
+- Tracing captures content: `trace(..., capture="full")` (the default) keeps every model call's messages, tools,
+  settings and reply (redacted, capped); `capture="metadata"` keeps no prompts, replies or tool payloads. New opt-in
+  event `LLMContent` (`llm.content`), emitted only when a subscriber asks for it.
+- `trace(..., project=, environment=, tags=, description=)` labels spans. `SQLiteTraceStore` gains `projects()`,
+  `sessions()`, `usage()`, `summary()`, `version()`, `add_score()` and `scores()`, and `traces()` filters by project,
+  session, status and text. Stores from earlier versions are upgraded in place.
+- `apps/market_entry`: Market Entry Desk, a multi-agent application (eight agents on three providers, live web
+  search, Our World in Data indicators, a Docker sandbox, a durable publish approval, a contact-redaction guardrail
+  and number checks), traced into the trace UI, with offline end-to-end tests.
+- Both apps trace to the store every Orqestra app shares (`telemetry.sqlite_path`, normally `~/.orqestra/orqestra.db`)
+  under their own project (`insight-desk`, `market-entry-desk`), so one `orqestra ui` shows them side by side.
+  `DeskConfig(traces=...)` chooses another file.
 - Stored traces: `oq.observability.trace(agent, sink)` turns events into spans (agent, model call, tool call) with
   exact nesting, and masks secrets by key name and by shape before storing. Sinks: `SQLiteTraceStore` (offline) and
   `OTLPExporter` (OTLP/HTTP JSON with OpenTelemetry GenAI and OpenInference attributes; presets `langsmith()`,
@@ -164,6 +191,22 @@ every such change is listed here.
   place until version 0.2.
 
 ### Fixed
+- CI: types and tests now install every extra (`uv sync --locked --all-extras`), so the Redis, Postgres and Hugging
+  Face modules type-check there as they do locally; `pythonpath = ["."]` lets `uv run pytest` import the shared test
+  helpers; the path-escape test accepts Linux's answer for a Windows drive path. Reproduced on Ubuntu (WSL) with the
+  locked packages: lint, strict types, export check, 2953 tests and the clean wheel install all pass.
+- Traces lost a fallback: both attempts of one request shared a span, so the failed attempt and its error vanished.
+  Each attempt now has its own model-call span (the failed one marked as an error, the next with `attempt`), and the
+  routing decision, which comes before the call starts, is no longer dropped.
+- A paid tool's cost (`ToolOutput.cost_usd`, such as a Tavily search) is on its span and in the trace total (new
+  optional `ToolCompleted.cost_usd`); a failed model call no longer counts as "unpriced".
+- Tool arguments (code a model wrote, long queries) are kept whole with `capture="full"` instead of being cut at the
+  short attribute limit.
+- The wheel left out `orqestra.observability` (imported by `import orqestra`) and `orqestra.cli` (the `orqestra`
+  command); both are now packaged, and only the empty placeholder files stay out.
+- An approval's decision (`approved`, `modified`...) and a routing decision's reason were dropped from span events.
+- Model-call spans stored the message count under `messages`; it is now `message_count` (and `tool_count`), so the
+  full messages can live under `messages`.
 - Resuming a run where the approved call was an `ends_run` tool asked the model again; that call's result is now the
   answer.
 - A tool call that hit the run's deadline could report a plain tool timeout instead of `AgentTimeoutError`.

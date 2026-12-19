@@ -1,4 +1,5 @@
-"""The ``orqestra`` command. Built so far: ``orqestra traces`` (read the local trace store)."""
+"""The ``orqestra`` command. Built so far: ``orqestra traces`` (read the local trace store in the terminal) and
+``orqestra ui`` (browse it in a browser)."""
 
 from __future__ import annotations
 
@@ -17,7 +18,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     traces.add_argument("--db", help="the trace store (default: telemetry.sqlite_path from llm.yml or the environment)")
     traces.add_argument("--limit", type=int, default=20)
 
+    ui = commands.add_parser("ui", help="open the trace UI in a browser (local, offline)")
+    ui.add_argument("--db", help="the trace store (default: telemetry.sqlite_path from llm.yml or the environment)")
+    ui.add_argument("--host", default="127.0.0.1", help="where to listen (default: this machine only)")
+    ui.add_argument("--port", type=int, default=7860)
+    ui.add_argument("--open", action="store_true", help="open it in the browser")
+
     arguments = parser.parse_args(argv)
+
+    if arguments.command == "ui":
+        from orqestra.cli.commands.ui import run_ui
+
+        return run_ui(arguments.db, arguments.host, arguments.port, arguments.open)
 
     if arguments.command != "traces":
         parser.print_help()

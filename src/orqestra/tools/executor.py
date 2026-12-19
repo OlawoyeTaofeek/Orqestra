@@ -797,7 +797,11 @@ class ToolExecutor:
         else:
             result = ToolResult.from_value(call.id, value, max_chars=limit, is_error=is_error)
         duration = _ms(ctx, started)
-        ctx.emit(ToolCompleted(call_id=call.id, tool_name=call.name, result_preview=_preview(result), is_error=is_error, duration_ms=duration, cached=cached))
+        cost = result.metadata.get("cost_usd") if not cached else None
+        ctx.emit(ToolCompleted(
+            call_id=call.id, tool_name=call.name, result_preview=_preview(result), is_error=is_error, duration_ms=duration, cached=cached,
+            cost_usd=float(cost) if isinstance(cost, int | float) else None,
+        ))
 
         return ToolExecution(call, result, duration, attempts, cached, None, approval, ends_run=policy.ends_run and not is_error)
 

@@ -66,7 +66,8 @@ These come first. A parity feature never delays one of these.
 - [x] Every response says which model answered and why
 - [~] Live terminal view of a run (`oq.observability.ConsoleView`): agents, streamed model text, tool calls with arguments and output, hand-offs, cost per agent. Checked live on OpenAI with example 10 (2026-12-18)
 - [x] Stored traces, offline, no account: `oq.observability.trace(agent, SQLiteTraceStore("traces.db"))`; one span per agent, model call and tool call, nested exactly (a tool call that runs an agent holds that agent's calls); secrets masked by name and by shape before storing; `orqestra traces list` / `orqestra traces show ID` in the terminal. Checked on example 10 offline (2026-12-18)
-- [ ] Local trace page in a browser
+- [~] Local trace page in a browser: `orqestra ui` (2026-12-19). Projects, trace list with search and filters, span tree with a waterfall, each model call's full messages and reply, routing and retries, approvals, handoffs and guardrails, sessions as conversations, cost and usage per model, tool and agent, scores from the page, live updates. Offline, standard library only. Rendered headless in Edge against real traces; replay, evaluators and monitors not built
+- [x] Traces keep full model content by default (`capture="full"`; `"metadata"` keeps none), with project, environment, tags, session and scores
 - [~] OpenTelemetry export (OTLP/HTTP JSON, GenAI and OpenInference attributes), with presets `OTLPExporter.langsmith()`, `.arize()`, `.phoenix()`. Payload tested offline; not sent to any of those services yet (no keys)
 - [x] API keys are removed from provider errors
 - [x] Input guardrails cover every path to a model: `chat`, `stream`, `ToolLoop` and older history (fixed 2026-12-17; plain calls used to skip them)

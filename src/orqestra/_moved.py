@@ -187,6 +187,7 @@ MOVED: dict[str, str] = {
     "LLMAfterPayload": "hooks",
     "LLMBeforeOutcome": "hooks",
     "LLMBeforePayload": "hooks",
+    "LLMContent": "events",
     "LLMErrorPayload": "hooks",
     "LLMFallbackTriggered": "events",
     "LLMRequestCompleted": "events",
