@@ -154,3 +154,20 @@ def test_traces_keep_content_only_in_development_and_on_this_machine() -> None:
     assert Tracer([remote]).capture == "metadata"
     assert Tracer([remote], capture="full").capture == "full"  # asked for: kept
     assert Tracer([], environment="production", capture="full").capture == "full"
+
+
+def test_worker_threads_do_not_leak_sqlite_connections(tmp_path: Path) -> None:
+    store = SQLiteBudgetStore(tmp_path / "b.db")
+    budget = Budget(max_cost_usd=100.0, name="t", store=store)
+
+    async def one_call() -> None:
+        ctx = oq.RunContext(budget=budget)
+        hold = await ctx.areserve(cost_usd=0.01, input_tokens=1, output_tokens=1)
+        await ctx.arecord_usage(oq.Usage(input_tokens=1, output_tokens=1, cost_usd=0.01), hold=hold)
+
+    for _ in range(60):  # every asyncio.run has its own worker threads, which end with it
+        asyncio.run(one_call())
+
+    open_connections = len(store._db._connections)
+    assert open_connections <= 3, f"{open_connections} connections still open: one per ended thread leaks files"
+    assert abs(budget.cost_usd - 0.6) < 1e-9

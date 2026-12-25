@@ -36,7 +36,11 @@ __all__ = ["SQLiteBudgetStore", "SQLiteCheckpointer", "SQLiteIdempotencyStore", 
 
 
 class _Database:
-    """One SQLite file: a connection per thread, transactions that lock for writing up front."""
+    """One SQLite file: a connection per live thread, transactions that lock for writing up front.
+
+    Async code calls the stores from worker threads that come and go (every ``asyncio.run`` has its own), so the
+    connection of a thread that has ended is closed when the next one opens: open files stay bounded by live threads.
+    """
 
     def __init__(self, path: str | os.PathLike[str], *, timeout: float, schema: str) -> None:
         self.path = os.fspath(path)
@@ -48,7 +52,7 @@ class _Database:
             )
         self.timeout = timeout
         self._local = threading.local()
-        self._connections: list[sqlite3.Connection] = []
+        self._connections: dict[threading.Thread, sqlite3.Connection] = {}
         self._lock = threading.Lock()
 
         try:  # executescript manages its own transaction; CREATE ... IF NOT EXISTS is safe when processes race
@@ -70,7 +74,12 @@ class _Database:
             self._local.connection = connection
 
             with self._lock:
-                self._connections.append(connection)
+                for thread, old in list(self._connections.items()):
+                    if not thread.is_alive():  # its thread ended and can no longer be using it
+                        old.close()
+                        del self._connections[thread]
+
+                self._connections[threading.current_thread()] = connection
 
         return connection
 
@@ -105,7 +114,7 @@ class _Database:
 
     def close(self) -> None:
         with self._lock:
-            for connection in self._connections:
+            for connection in self._connections.values():
                 connection.close()
 
             self._connections.clear()
