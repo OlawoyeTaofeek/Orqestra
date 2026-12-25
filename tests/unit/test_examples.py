@@ -132,12 +132,19 @@ def test_a_refused_refund_does_not_happen(monkeypatch: pytest.MonkeyPatch, capsy
 
 @pytest.mark.parametrize("page", ["README.md", "docs/quickstart.md"])
 def test_the_code_in_the_docs_uses_names_that_exist(page: str) -> None:
-    """Every ``oq.<name>`` in a Python block must be public today (a moved name would raise)."""
+    """Every ``oq.<name>`` in a Python block must be public today (a moved name would raise).
+
+    A block whose first line is ``# PLANNED`` shows a designed API that is not built yet: it must still be valid
+    Python, but its names are allowed not to exist.
+    """
     blocks = re.findall(r"```python\n(.*?)```", (ROOT / page).read_text(encoding="utf-8"), re.DOTALL)
     assert blocks
 
     for block in blocks:
         compile(block, page, "exec")
+
+        if block.startswith("# PLANNED"):
+            continue
 
         for dotted in re.findall(r"\boq\.([\w.]+)", block):
             value: Any = oq
