@@ -146,7 +146,7 @@ def test_the_same_action_asked_twice_at_once_runs_once_and_both_get_its_result(s
     outs = run(ToolExecutor([pay], idempotency=store).execute_many(calls, make_ctx()[0]))
 
     assert [o.result.content for o in outs] == ["paid 500", "paid 500"] and len(started) == 1
-    assert [o.cached for o in outs] == [False, True]
+    assert sorted(o.cached for o in outs) == [False, True]  # which twin wins the claim is not fixed; one runs, one is given its result
 
 
 def test_an_action_given_back_from_another_run_is_never_undone_by_this_one(store: IdempotencyStore) -> None:
