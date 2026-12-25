@@ -7,7 +7,7 @@ import asyncio
 from collections.abc import Coroutine
 from typing import Any, TypeVar
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -559,10 +559,10 @@ def test_works_without_a_run_context() -> None:
 
 
 # ---------------------------------------------- failures raised by real libraries
-def _http_error(status: int) -> httpx.HTTPStatusError:
-    request = httpx.Request("GET", "https://api.example.com")
+def _http_error(status: int) -> httpx2.HTTPStatusError:
+    request = httpx2.Request("GET", "https://api.example.com")
 
-    return httpx.HTTPStatusError(f"HTTP {status}", request=request, response=httpx.Response(status, request=request))
+    return httpx2.HTTPStatusError(f"HTTP {status}", request=request, response=httpx2.Response(status, request=request))
 
 
 def _raising(error: Exception, **policy: Any) -> tuple[Any, list[int]]:
@@ -581,8 +581,8 @@ def _raising(error: Exception, **policy: Any) -> tuple[Any, list[int]]:
     ("error", "expected_runs"),
     [
         (ConnectionError("reset"), 3),
-        (httpx.ConnectError("no route"), 3),
-        (httpx.ReadTimeout("slow"), 3),
+        (httpx2.ConnectError("no route"), 3),
+        (httpx2.ReadTimeout("slow"), 3),
         (_http_error(503), 3),
         (_http_error(429), 3),
         (RateLimitError("busy"), 3),
@@ -601,7 +601,7 @@ def test_retries_cover_the_errors_real_libraries_raise(error: Exception, expecte
     assert out.is_error and len(runs) == expected_runs
 
 
-@pytest.mark.parametrize("error", [httpx.ReadTimeout("no reply"), _http_error(504), TimeoutError()])
+@pytest.mark.parametrize("error", [httpx2.ReadTimeout("no reply"), _http_error(504), TimeoutError()])
 def test_library_timeout_in_a_side_effect_tool_means_outcome_unknown(error: Exception) -> None:
     work, runs = _raising(error, side_effects=True)
 
@@ -613,7 +613,7 @@ def test_library_timeout_in_a_side_effect_tool_means_outcome_unknown(error: Exce
 
 @pytest.mark.parametrize(
     "error",
-    [ConnectionRefusedError(), httpx.ConnectError("no route"), _http_error(402), _http_error(400), ToolExecutionError("declined")],
+    [ConnectionRefusedError(), httpx2.ConnectError("no route"), _http_error(402), _http_error(400), ToolExecutionError("declined")],
     ids=lambda value: type(value).__name__,
 )
 def test_a_side_effect_tool_that_certainly_did_not_act_reports_the_failure_once(error: Exception) -> None:
@@ -625,7 +625,7 @@ def test_a_side_effect_tool_that_certainly_did_not_act_reports_the_failure_once(
 
 @pytest.mark.parametrize(
     "error",
-    [ConnectionError("reset"), ConnectionResetError(), httpx.ReadError("dropped"), httpx.RemoteProtocolError("closed"), _http_error(500), KeyError("a bug")],
+    [ConnectionError("reset"), ConnectionResetError(), httpx2.ReadError("dropped"), httpx2.RemoteProtocolError("closed"), _http_error(500), KeyError("a bug")],
     ids=lambda value: type(value).__name__,
 )
 def test_a_dropped_connection_or_crash_in_a_side_effect_tool_means_outcome_unknown(error: Exception) -> None:

@@ -414,7 +414,7 @@ the sources the tools really returned. Live on OpenAI gpt-4o-mini (2026-12-18), 
 $0.0138, and 4 of 4 key points were backed by returned sources.
 
 If HTTPS calls in your own tools fail with `CERTIFICATE_VERIFY_FAILED` (an antivirus or a company network inspects
-HTTPS), pass `verify=oq.tools.system_trust()` to `httpx`: it trusts what your computer trusts, as a browser does.
+HTTPS), pass `verify=oq.tools.system_trust()` to `httpx2` (or `httpx`): it trusts what your computer trusts, as a browser does.
 
 ## Runs that wait for a person, and survive a crash
 

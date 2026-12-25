@@ -6,7 +6,7 @@ and YAML configuration.
 Two layers are checked on purpose:
 
 * ``FakeProvider`` records the ``ChatRequest`` the client built, so these tests show what *a model receives*.
-* ``TogetherProvider`` over ``httpx.MockTransport`` records the JSON body, so they also show what goes *over the wire*.
+* ``TogetherProvider`` over ``httpx2.MockTransport`` records the JSON body, so they also show what goes *over the wire*.
 
 Nothing here touches the network.
 """
@@ -19,7 +19,7 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, TypeVar
 
-import httpx
+import httpx2
 import pytest
 
 from orqestra.core.blocks import ImagePart, TextPart
@@ -54,7 +54,7 @@ from orqestra.core.types import ChatRequest, ModelCapabilities
 from orqestra.llm import LLM, FakeProvider, Model, Reply, Retry, TogetherProvider
 
 T = TypeVar("T")
-Handler = Callable[[httpx.Request], httpx.Response]
+Handler = Callable[[httpx2.Request], httpx2.Response]
 
 MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
 IMAGE_URL = "https://example.com/pictures/match.jpg"
@@ -87,7 +87,7 @@ def received(fake: FakeProvider, call: int = -1) -> list[tuple[str, str]]:
 
 def wire_llm(handler: Handler, *, retry: Retry | None = None, **model_options: Any) -> LLM:
     """An ``LLM`` whose Together provider talks to ``handler`` instead of the internet."""
-    provider = TogetherProvider(api_key="test-key", transport=httpx.MockTransport(handler))
+    provider = TogetherProvider(api_key="test-key", transport=httpx2.MockTransport(handler))
 
     return LLM(
         models=Model(f"together:{MODEL}", **model_options),
@@ -113,12 +113,12 @@ class Wire:
         self.seen: list[dict[str, Any]] = []
         self.headers: list[dict[str, str]] = []
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.seen.append(json.loads(request.content))
         self.headers.append(dict(request.headers))
         index = min(len(self.seen) - 1, len(self.bodies) - 1)
 
-        return httpx.Response(self.status, json=self.bodies[index])
+        return httpx2.Response(self.status, json=self.bodies[index])
 
     @property
     def last(self) -> dict[str, Any]:
@@ -741,13 +741,13 @@ def test_http_errors_become_orqestra_errors(status: int, error: type[Exception])
 def test_a_transient_server_error_is_retried_and_recorded() -> None:
     calls = {"n": 0}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls["n"] += 1
 
         if calls["n"] == 1:
-            return httpx.Response(503, json={"error": {"message": "overloaded"}})
+            return httpx2.Response(503, json={"error": {"message": "overloaded"}})
 
-        return httpx.Response(200, json=completion("recovered"))
+        return httpx2.Response(200, json=completion("recovered"))
 
     r = wire_llm(handler, retry=Retry(max_attempts=3)).chat("hi")
 
@@ -778,10 +778,10 @@ def test_wire_stream_separates_reasoning_from_the_answer_and_reads_usage() -> No
         {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 9, "total_tokens": 21, "completion_tokens_details": {"reasoning_tokens": 4}}},
     )
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(json.loads(request.content))
 
-        return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+        return httpx2.Response(200, text=text, headers={"content-type": "text/event-stream"})
 
     stream = wire_llm(handler, max_tokens=1024).stream("hi")
     events = list(stream)
@@ -802,7 +802,7 @@ def test_wire_stream_assembles_a_tool_call_from_fragments() -> None:
         {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": '"Lagos"}'}}]}}]},
         {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
     )
-    stream = wire_llm(lambda request: httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})).stream(
+    stream = wire_llm(lambda request: httpx2.Response(200, text=text, headers={"content-type": "text/event-stream"})).stream(
         "Weather?", tools=[WEATHER_TOOL]
     )
     stream.collect()
@@ -996,7 +996,7 @@ llm:
     )
     settings = load_settings(file, search=False, environ={})
     wire = Wire()
-    provider = TogetherProvider(api_key="k", transport=httpx.MockTransport(wire))
+    provider = TogetherProvider(api_key="k", transport=httpx2.MockTransport(wire))
     LLM(settings=settings, providers={"together": provider}, bus=EventBus(), clock=FakeClock()).chat("hi")
 
     assert wire.last["reasoning"] == {"enabled": False} and wire.last["max_tokens"] == 1024 and wire.last["model"] == MODEL

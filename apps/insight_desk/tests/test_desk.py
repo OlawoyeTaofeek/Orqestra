@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from insight_desk import Desk, DeskConfig, draft_of
 from insight_desk.catalog import country_code
@@ -37,19 +37,19 @@ class DataServer:
         self.requests: list[str] = []
         self.down = False
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request.url.path)
 
         if self.down:
-            raise httpx.ConnectError("no network")
+            raise httpx2.ConnectError("no network")
 
         if request.url.path == f"/grapher/{CHART}.csv":
-            return httpx.Response(200, text=csv_text())
+            return httpx2.Response(200, text=csv_text())
 
         if request.url.path == f"/grapher/{CHART}.metadata.json":
-            return httpx.Response(200, json=META)
+            return httpx2.Response(200, json=META)
 
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
 
 BRIEF: dict[str, Any] = {
@@ -77,7 +77,7 @@ for code in ('KEN', 'NGA'):
 def desk(home: Path, replies: list[Any], server: DataServer) -> tuple[Desk, FakeProvider]:
     fake = FakeProvider(replies, prices=oq.catalog.Price(input=0.15, output=0.6))
     llm = oq.LLM("fake:m", providers={"fake": fake}, settings=oq.Settings())
-    http = httpx.Client(transport=httpx.MockTransport(server.handle))
+    http = httpx2.Client(transport=httpx2.MockTransport(server.handle))
     return Desk(DeskConfig(home=home, sandbox="subprocess", traces=home / "traces.db"), llm=llm, http=http), fake
 
 

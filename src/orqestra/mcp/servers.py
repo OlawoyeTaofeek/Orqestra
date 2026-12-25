@@ -27,7 +27,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, Literal, Self
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 
 from orqestra.core.blocks import AudioPart, ImagePart, TextPart
 from orqestra.core.errors import (
@@ -413,7 +413,7 @@ def http(
     *,
     name: str | None = None,
     headers: Mapping[str, str] | None = None,
-    client: httpx.AsyncClient | None = None,
+    client: httpx2.AsyncClient | None = None,
     prefix: str | bool | None = None,
     only: Collection[str] | None = None,
     exclude: Collection[str] = (),
@@ -431,7 +431,7 @@ def http(
         url: The server's MCP endpoint.
         name: Defaults to the host name.
         headers: Sent with every request (a token). Never logged or shown in events.
-        client: Your own ``httpx.AsyncClient``.
+        client: Your own ``httpx2.AsyncClient``.
         prefix, only, exclude, approve, side_effects, timeout, connect_timeout, protocol: See ``MCPServer``.
     """
     label = name or (urlparse(url).hostname or "mcp").split(".")[0]

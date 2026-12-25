@@ -13,13 +13,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 import orqestra as oq
 from insight_desk.catalog import COUNTRIES, INDICATORS, Indicator
 
 GRAPHER = "https://ourworldindata.org/grapher"
-USER_AGENT = "insight-desk/1.0 (data reader; python-httpx)"  # generic: says nothing about who runs it
+USER_AGENT = "insight-desk/1.0 (data reader; python-httpx2)"  # generic: says nothing about who runs it
 
 
 class DataError(Exception):
@@ -59,15 +59,15 @@ class OpenData:
 
     Args:
         cache: Folder for downloaded files.
-        client: Your own ``httpx.Client`` (tests pass one with a fake transport).
+        client: Your own ``httpx2.Client`` (tests pass one with a fake transport).
         max_age_hours: A saved copy younger than this is used without asking the server.
     """
 
-    def __init__(self, cache: Path, *, client: httpx.Client | None = None, max_age_hours: float = 24.0) -> None:
+    def __init__(self, cache: Path, *, client: httpx2.Client | None = None, max_age_hours: float = 24.0) -> None:
         self.cache = cache
         self.cache.mkdir(parents=True, exist_ok=True)
         self.max_age = max_age_hours * 3600
-        self._client = client or httpx.Client(timeout=30.0, verify=oq.tools.system_trust(), headers={"User-Agent": USER_AGENT})
+        self._client = client or httpx2.Client(timeout=30.0, verify=oq.tools.system_trust(), headers={"User-Agent": USER_AGENT})
 
     def series(self, indicator_id: str, countries: list[str], start: int, end: int) -> Series:
         indicator = INDICATORS.get(indicator_id)
@@ -118,7 +118,7 @@ class OpenData:
                 data_file.write_text(data.text, encoding="utf-8")
                 meta_file.write_text(meta.text, encoding="utf-8")
                 return data.text, meta.json(), "downloaded", time.time()
-            except (httpx.HTTPError, ValueError) as exc:
+            except (httpx2.HTTPError, ValueError) as exc:
                 if not (data_file.is_file() and meta_file.is_file()):
                     raise DataError(f"Could not download {indicator.title} ({type(exc).__name__}) and there is no saved copy.") from exc
 

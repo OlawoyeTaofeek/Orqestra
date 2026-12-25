@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from pydantic import BaseModel
 
@@ -105,11 +105,11 @@ TAVILY_REPLY = {
 
 def test_tavily_sends_a_basic_search_with_the_key_and_reads_the_results(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
-    sent: list[httpx.Request] = []
+    sent: list[httpx2.Request] = []
 
-    def tavily(request: httpx.Request) -> httpx.Response:
+    def tavily(request: httpx2.Request) -> httpx2.Response:
         sent.append(request)
-        return httpx.Response(200, json=TAVILY_REPLY)
+        return httpx2.Response(200, json=TAVILY_REPLY)
 
     with offline(tavily):
         output = run(oq.toolkit.web_search(backend="tavily", max_results=4), query="M-Pesa fees")
@@ -131,19 +131,19 @@ def test_a_missing_key_fails_when_the_tool_is_configured_naming_the_variable(mon
 def test_a_refused_key_becomes_an_error_the_model_can_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TAVILY_API_KEY", "bad")
 
-    with offline(lambda _: httpx.Response(401, json={"detail": "Unauthorized"})), pytest.raises(ToolExecutionError, match="refused the key"):
+    with offline(lambda _: httpx2.Response(401, json={"detail": "Unauthorized"})), pytest.raises(ToolExecutionError, match="refused the key"):
         run(oq.toolkit.web_search(backend="tavily"), query="x")
 
 
 def test_auto_uses_tavily_when_its_key_is_set_and_says_what_to_do_when_duckduckgo_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
 
-    with offline(lambda _: httpx.Response(202, text="<html>anomaly detected</html>")), pytest.raises(ToolExecutionError, match="set TAVILY_API_KEY"):
+    with offline(lambda _: httpx2.Response(202, text="<html>anomaly detected</html>")), pytest.raises(ToolExecutionError, match="set TAVILY_API_KEY"):
         run(oq.toolkit.web_search, query="x")
 
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
 
-    with offline(lambda request: httpx.Response(200, json=TAVILY_REPLY)):
+    with offline(lambda request: httpx2.Response(200, json=TAVILY_REPLY)):
         assert run(oq.toolkit.web_search, query="x").cost_usd == 0.008
 
 
@@ -156,12 +156,12 @@ def test_auto_falls_back_to_wikipedia_when_duckduckgo_refuses(monkeypatch: pytes
 
     seen: list[str] = []
 
-    def web(request: httpx.Request) -> httpx.Response:
+    def web(request: httpx2.Request) -> httpx2.Response:
         seen.append(request.url.host)
         if request.url.host == "en.wikipedia.org":
             assert request.url.params["srsearch"] == "Lagos" and request.url.params["list"] == "search"
-            return httpx.Response(200, json=WIKIPEDIA_REPLY)
-        return httpx.Response(202, text="<html>bot check</html>")
+            return httpx2.Response(200, json=WIKIPEDIA_REPLY)
+        return httpx2.Response(202, text="<html>bot check</html>")
 
     with offline(web):
         output = run(oq.toolkit.web_search, query="Lagos")
@@ -176,12 +176,12 @@ def test_auto_prefers_your_searxng_server_to_duckduckgo(monkeypatch: pytest.Monk
     monkeypatch.setenv("SEARXNG_URL", "http://search.local:8888")
     reply = {"results": [{"title": "Kano", "url": "https://kano.example/", "content": "Ancient city", "engine": "wikipedia"}]}
 
-    with offline(lambda request: httpx.Response(200, json=reply) if request.url.host == "search.local" else httpx.Response(500)):
+    with offline(lambda request: httpx2.Response(200, json=reply) if request.url.host == "search.local" else httpx2.Response(500)):
         assert run(oq.toolkit.web_search, query="Kano").content[0]["source"] == "searxng/wikipedia"
 
 
 def test_wikipedia_can_be_searched_in_an_african_language() -> None:
-    with offline(lambda request: httpx.Response(200, json=WIKIPEDIA_REPLY) if request.url.host == "yo.wikipedia.org" else httpx.Response(404)):
+    with offline(lambda request: httpx2.Response(200, json=WIKIPEDIA_REPLY) if request.url.host == "yo.wikipedia.org" else httpx2.Response(404)):
         output = run(oq.toolkit.web_search(backend=oq.toolkit.search.Wikipedia("yo")), query="Èkó")
 
     assert output.content[0]["url"].startswith("https://yo.wikipedia.org/wiki/")
@@ -198,7 +198,7 @@ def test_duckduckgo_results_are_read_with_their_real_addresses_and_ads_left_out(
          <a class="result__snippet" href="#">Bus Rapid Transit corridors in Lagos.</a></div>
     """
 
-    with offline(lambda _: httpx.Response(200, text=page)):
+    with offline(lambda _: httpx2.Response(200, text=page)):
         output = run(oq.toolkit.web_search(backend="duckduckgo"), query="Lagos BRT")
 
     assert output.content == [{"title": "Lagos BRT routes", "url": "https://lamata.lagosstate.gov.ng/brt", "snippet": "Bus Rapid Transit corridors in Lagos.", "source": "duckduckgo"}]
@@ -215,9 +215,9 @@ def test_bad_search_settings_are_refused(bad: dict[str, Any]) -> None:
 # ============================================================================
 
 
-def pages(routes: dict[str, httpx.Response]) -> Any:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return routes.get(str(request.url), httpx.Response(404))
+def pages(routes: dict[str, httpx2.Response]) -> Any:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return routes.get(str(request.url), httpx2.Response(404))
 
     return handler
 
@@ -229,7 +229,7 @@ def test_a_page_becomes_markdown_of_its_main_content_with_a_citation() -> None:
         title="Suya - Wikipedia",
     )
 
-    with offline(pages({"https://site.example/suya": httpx.Response(200, html=body)})):
+    with offline(pages({"https://site.example/suya": httpx2.Response(200, html=body)})):
         output = run(oq.toolkit.read_page, url="https://site.example/suya")
 
     content = output.content["content"]
@@ -247,7 +247,7 @@ def test_private_addresses_and_other_schemes_are_refused(url: str) -> None:
 
 
 def test_a_name_that_resolves_to_a_private_address_and_a_redirect_to_one_are_refused() -> None:
-    routes = {"https://short.example/go": httpx.Response(302, headers={"location": "http://router.home/admin"})}
+    routes = {"https://short.example/go": httpx2.Response(302, headers={"location": "http://router.home/admin"})}
 
     with offline(pages(routes), addresses={"intranet.example": "10.0.0.5", "router.home": "192.168.1.1"}):
         with pytest.raises(ToolExecutionError, match=r"10\.0\.0\.5"):
@@ -259,8 +259,8 @@ def test_a_name_that_resolves_to_a_private_address_and_a_redirect_to_one_are_ref
 
 def test_robots_txt_is_respected_unless_turned_off() -> None:
     routes = {
-        "https://site.example/robots.txt": httpx.Response(200, text="User-agent: *\nDisallow: /private/\n"),
-        "https://site.example/private/page": httpx.Response(200, html=html("<main><p>" + "words " * 60 + "</p></main>")),
+        "https://site.example/robots.txt": httpx2.Response(200, text="User-agent: *\nDisallow: /private/\n"),
+        "https://site.example/private/page": httpx2.Response(200, html=html("<main><p>" + "words " * 60 + "</p></main>")),
     }
 
     with offline(pages(routes)):
@@ -272,7 +272,7 @@ def test_robots_txt_is_respected_unless_turned_off() -> None:
 
 def test_long_pages_are_read_in_parts_and_huge_downloads_are_cut() -> None:
     text = "".join(f"Line {n:04d}. " for n in range(3000))
-    routes = {"https://site.example/long.txt": httpx.Response(200, text=text, headers={"content-type": "text/plain"})}
+    routes = {"https://site.example/long.txt": httpx2.Response(200, text=text, headers={"content-type": "text/plain"})}
 
     with offline(pages(routes)):
         first = run(oq.toolkit.read_page(max_chars=1000), url="https://site.example/long.txt").content["content"]
@@ -286,9 +286,9 @@ def test_long_pages_are_read_in_parts_and_huge_downloads_are_cut() -> None:
 
 def test_pages_with_nothing_to_read_say_so() -> None:
     routes = {
-        "https://site.example/app": httpx.Response(200, html="<html><body><script>render()</script></body></html>"),
-        "https://site.example/song.mp3": httpx.Response(200, content=b"ID3...", headers={"content-type": "audio/mpeg"}),
-        "https://site.example/data.json": httpx.Response(200, json={"city": "Kano"}),
+        "https://site.example/app": httpx2.Response(200, html="<html><body><script>render()</script></body></html>"),
+        "https://site.example/song.mp3": httpx2.Response(200, content=b"ID3...", headers={"content-type": "audio/mpeg"}),
+        "https://site.example/data.json": httpx2.Response(200, json={"city": "Kano"}),
     }
 
     with offline(pages(routes)):
@@ -307,13 +307,13 @@ def test_pages_with_nothing_to_read_say_so() -> None:
 
 
 def test_wikipedia_searches_in_the_chosen_language_and_returns_summaries() -> None:
-    def wiki(request: httpx.Request) -> httpx.Response:
+    def wiki(request: httpx2.Request) -> httpx2.Response:
         assert request.url.host == "sw.wikipedia.org"
 
         if request.url.path.endswith("/search/page"):
-            return httpx.Response(200, json={"pages": [{"key": "Mombasa", "title": "Mombasa", "excerpt": "<span>Mombasa</span> ni mji", "description": None}]})
+            return httpx2.Response(200, json={"pages": [{"key": "Mombasa", "title": "Mombasa", "excerpt": "<span>Mombasa</span> ni mji", "description": None}]})
 
-        return httpx.Response(200, json={"title": "Mombasa", "extract": "Mombasa ni mji wa pili kwa ukubwa nchini Kenya.", "content_urls": {"desktop": {"page": "https://sw.wikipedia.org/wiki/Mombasa"}}})
+        return httpx2.Response(200, json={"title": "Mombasa", "extract": "Mombasa ni mji wa pili kwa ukubwa nchini Kenya.", "content_urls": {"desktop": {"page": "https://sw.wikipedia.org/wiki/Mombasa"}}})
 
     with offline(wiki):
         output = run(oq.toolkit.wikipedia(language="sw"), query="Mombasa")
@@ -344,11 +344,11 @@ def test_arxiv_returns_typed_papers_and_asks_for_the_newest_first(monkeypatch: p
         return None
 
     monkeypatch.setattr("orqestra.toolkit.research._wait_for_arxiv", no_wait)
-    sent: list[httpx.Request] = []
+    sent: list[httpx2.Request] = []
 
-    def feed(request: httpx.Request) -> httpx.Response:
+    def feed(request: httpx2.Request) -> httpx2.Response:
         sent.append(request)
-        return httpx.Response(200, text=ARXIV_FEED)
+        return httpx2.Response(200, text=ARXIV_FEED)
 
     with offline(feed):
         output = run(oq.toolkit.arxiv(sort_by="date", categories=["cs.CL"]), query="Pidgin speech")
@@ -406,11 +406,11 @@ def test_current_time_answers_in_the_asked_zone_and_refuses_unknown_zones() -> N
 
 def test_http_request_calls_only_allowed_hosts_and_needs_approval_to_change_things() -> None:
     tool = oq.toolkit.http_request(allow=["api.example.com"], headers={"Authorization": "Bearer secret"})
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
 
-    def api(request: httpx.Request) -> httpx.Response:
+    def api(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
-        return httpx.Response(200, json={"ok": True})
+        return httpx2.Response(200, json={"ok": True})
 
     with offline(api):
         assert run(tool, url="https://api.example.com/v1/items").content["status"] == 200

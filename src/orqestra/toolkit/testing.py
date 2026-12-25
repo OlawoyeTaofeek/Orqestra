@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 
-import httpx
+import httpx2
 
 from orqestra.toolkit._net import RESOLVER, TRANSPORT
 from orqestra.toolkit.search import SearchHit
@@ -22,20 +22,20 @@ PUBLIC_TEST_ADDRESS = "93.184.215.14"
 
 
 @contextmanager
-def offline(handler: Callable[[httpx.Request], httpx.Response], *, addresses: Mapping[str, str] | None = None) -> Iterator[None]:
+def offline(handler: Callable[[httpx2.Request], httpx2.Response], *, addresses: Mapping[str, str] | None = None) -> Iterator[None]:
     """Answer every toolkit HTTP request with ``handler`` and resolve host names without DNS.
 
     Host names resolve to a public test address unless ``addresses`` maps them (``{"intranet.local": "10.0.0.5"}``
     checks that private addresses are refused).
 
-        def pages(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, html="<main><p>Hello</p></main>")
+        def pages(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, html="<main><p>Hello</p></main>")
 
         with oq.toolkit.testing.offline(pages):
             result = agent.run("Summarise https://example.com/")
     """
     mapped = {host.lower(): address for host, address in (addresses or {}).items()}
-    transport_token = TRANSPORT.set(httpx.MockTransport(handler))
+    transport_token = TRANSPORT.set(httpx2.MockTransport(handler))
     resolver_token = RESOLVER.set(lambda host: [mapped.get(host.lower(), PUBLIC_TEST_ADDRESS)])
 
     try:
@@ -62,7 +62,7 @@ class FakeSearch:
         self.cost_per_search: float | None = cost_per_search
         self.queries: list[str] = []
 
-    async def search(self, http: httpx.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
+    async def search(self, http: httpx2.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
         self.queries.append(query)
         wanted = query.lower()
         hits = self.results.get(wanted) or next((hits for key, hits in self.results.items() if key in wanted), self.default)

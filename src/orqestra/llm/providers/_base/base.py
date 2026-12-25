@@ -21,7 +21,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping
 from typing import Any, ClassVar
 
-import httpx
+import httpx2
 
 from orqestra.core.errors import (
     ConfigurationError,
@@ -49,7 +49,7 @@ class BaseProvider(ABC):
         timeout: Default seconds per request.
         headers: Extra headers for every request.
         options: Adapter-specific settings.
-        transport: An ``httpx`` transport replacing the network (tests).
+        transport: An ``httpx2`` transport replacing the network (tests).
         capabilities: Per-model overrides, ``{"model-name": ModelCapabilities(...)}``, or a single
             ``ModelCapabilities`` applied to every model. Beats the catalog.
         prices: Per-model overrides, ``{"model-name": Price(...)}``, or a single ``Price`` for every model.
@@ -77,7 +77,7 @@ class BaseProvider(ABC):
         timeout: float = 60.0,
         headers: Mapping[str, str] | None = None,
         options: Mapping[str, Any] | None = None,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
         capabilities: Mapping[str, ModelCapabilities] | ModelCapabilities | None = None,
         prices: Mapping[str, Price] | Price | None = None,
         catalog: ModelCatalog | None = None,

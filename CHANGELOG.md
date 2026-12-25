@@ -6,6 +6,10 @@ every such change is listed here.
 
 ## [Unreleased]
 
+## [0.1.0] - not yet published
+
+The first release. Everything below is new in it.
+
 ### Added
 - Prices from LiteLLM's community price list (MIT licence; the data file only, not the `litellm` package). A filtered
   snapshot ships with Orqestra (861 chat models from 13 providers, upstream commit `c5c31c5`, 2026-12-20) and works
@@ -190,6 +194,15 @@ every such change is listed here.
 - Examples, a quickstart, a provider guide and a 24-lesson notebook.
 
 ### Changed
+- The README is rewritten as the PyPI page: what Orqestra is, a table of what is built and what is planned, install,
+  and a 23-step guide from the first call to durable runs, traces and testing, followed by the designed (not built)
+  parts, each marked as planned. Its links are absolute, so they work on PyPI.
+- **HTTP library: `httpx` -> `httpx2`** (2.18.2), the fork of `httpx` 0.28.1 maintained by Pydantic, which current
+  OpenAI and Anthropic SDKs also require. Its only breaking change is the package name. Orqestra's structure and public
+  API are unchanged, with one exception: a custom `transport=` (used in tests) must now be an `httpx2` transport, such
+  as `httpx2.MockTransport`, because `httpx2` refuses objects from `httpx`. `respx` patches only `httpx`, so it no longer
+  intercepts Orqestra's requests: use `httpx2.MockTransport`. `SSL_CERT_FILE` and `SSL_CERT_DIR` are now read by
+  Orqestra itself, so they mean the same thing whatever the library's defaults are.
 - A tool call that needs approval is checked against the tool's schema first: a call that could not run goes back to
   the model to fix, and nobody is asked to approve it. Arguments changed by the approver are checked the same way.
 - Every tool call runs in its own child span, and an agent used as a tool reports `StepStarted` / `StepCompleted`

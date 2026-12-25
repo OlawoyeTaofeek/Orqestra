@@ -10,7 +10,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from rich.console import Console
 
@@ -62,11 +62,11 @@ def test_every_example_has_a_script_here() -> None:
     assert [path.stem for path in EXAMPLES] == sorted([*SCRIPTS, "09_travel_agent", "10_research_desk"])
 
 
-def travel_services(request: httpx.Request) -> httpx.Response:
+def travel_services(request: httpx2.Request) -> httpx2.Response:
     """Answers like Open-Meteo and Wikipedia do (shapes taken from the real services)."""
     if request.url.host == "geocoding-api.open-meteo.com":
         place = {"name": "Mombasa", "latitude": -4.05466, "longitude": 39.66359, "country": "Kenya", "admin1": "Mombasa County", "timezone": "Africa/Nairobi", "population": 1208333}
-        return httpx.Response(200, json={"results": [place]})
+        return httpx2.Response(200, json={"results": [place]})
 
     if request.url.host == "api.open-meteo.com":
         daily = {
@@ -78,12 +78,12 @@ def travel_services(request: httpx.Request) -> httpx.Response:
             "precipitation_sum": [6.2, 4.1, 1.4],
             "uv_index_max": [9.0, 9.4, 10.1],
         }
-        return httpx.Response(200, json={"timezone": "Africa/Nairobi", "utc_offset_seconds": 10800, "daily": daily})
+        return httpx2.Response(200, json={"timezone": "Africa/Nairobi", "utc_offset_seconds": 10800, "daily": daily})
 
     if request.url.host == "en.wikipedia.org":
-        return httpx.Response(200, json={"title": "Mombasa", "description": "City in Kenya", "extract": "Mombasa is a coastal city in southeastern Kenya."})
+        return httpx2.Response(200, json={"title": "Mombasa", "description": "City in Kenya", "extract": "Mombasa is a coastal city in southeastern Kenya."})
 
-    return httpx.Response(404)
+    return httpx2.Response(404)
 
 
 def test_the_travel_agent_runs_with_its_services_stood_in(capsys: pytest.CaptureFixture[str]) -> None:
@@ -105,7 +105,7 @@ def test_the_travel_agent_runs_with_its_services_stood_in(capsys: pytest.Capture
         "The 20th: the least rain.",
     ]
     fake = FakeProvider(replies, prices=oq.catalog.Price(input=0.15, output=0.6))
-    load("09_travel_agent").main(oq.LLM("fake:m", providers={"fake": fake}, settings=oq.Settings()), transport=httpx.MockTransport(travel_services))
+    load("09_travel_agent").main(oq.LLM("fake:m", providers={"fake": fake}, settings=oq.Settings()), transport=httpx2.MockTransport(travel_services))
     out = capsys.readouterr().out
 
     assert "Mombasa, Kenya" in out and "Tools used: find_place, forecast, guide" in out and "Follow-up: The 20th" in out

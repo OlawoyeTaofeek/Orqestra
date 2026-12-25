@@ -8,7 +8,7 @@ network drops before the answer comes back. A naive agent would be told "failed"
 
 import sys
 
-import httpx
+import httpx2
 
 import orqestra as oq
 from orqestra.tools import Outcome, SideEffect
@@ -26,7 +26,7 @@ class Bank:
 
         if self.lose_next_reply:
             self.lose_next_reply = False
-            raise httpx.ReadTimeout("the network dropped after the bank received the transfer")
+            raise httpx2.ReadTimeout("the network dropped after the bank received the transfer")
 
         return f"NGN {amount_ngn:,} sent to {account}"
 

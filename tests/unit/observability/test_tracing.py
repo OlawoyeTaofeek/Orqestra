@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -170,15 +170,15 @@ def test_secret_shapes() -> None:
 # ------------------------------------------------------------------- OTLP
 
 
-def capture(responses: list[int]) -> tuple[httpx.MockTransport, list[httpx.Request]]:
-    seen: list[httpx.Request] = []
+def capture(responses: list[int]) -> tuple[httpx2.MockTransport, list[httpx2.Request]]:
+    seen: list[httpx2.Request] = []
     codes = iter(responses)
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
-        return httpx.Response(next(codes, 200), headers={"retry-after": "0"})
+        return httpx2.Response(next(codes, 200), headers={"retry-after": "0"})
 
-    return httpx.MockTransport(handle), seen
+    return httpx2.MockTransport(handle), seen
 
 
 def test_otlp_payload_carries_the_tree_and_both_attribute_vocabularies() -> None:

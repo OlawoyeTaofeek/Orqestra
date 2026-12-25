@@ -7,8 +7,10 @@ From nothing to your first answer, then a model that uses your own Python functi
 You need Python 3.11 or newer.
 
 ```bash
-pip install "orqestra @ git+https://github.com/OlawoyeTaofeek/Orqestra.git"
+pip install orqestra
 ```
+
+Until the first release is on PyPI: `pip install "orqestra @ git+https://github.com/OlawoyeTaofeek/Orqestra.git"`.
 
 ## 2. Give it a key
 

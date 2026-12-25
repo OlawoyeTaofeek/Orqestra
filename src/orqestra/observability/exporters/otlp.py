@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
-import httpx
+import httpx2
 
 from orqestra.core.errors import ConfigurationError
 from orqestra.llm.providers._base.tls import system_trust
@@ -64,7 +64,7 @@ class OTLPExporter:
         service_name: The ``service.name`` resource attribute.
         timeout: Seconds per request.
         verify: TLS verification (default: the computer's trust store, as a browser does).
-        transport: For tests: an ``httpx`` transport.
+        transport: For tests: an ``httpx2`` transport.
     """
 
     def __init__(
@@ -75,7 +75,7 @@ class OTLPExporter:
         service_name: str = "orqestra",
         timeout: float = 10.0,
         verify: Any = None,
-        transport: httpx.BaseTransport | None = None,
+        transport: httpx2.BaseTransport | None = None,
     ) -> None:
         if not endpoint.startswith(("http://", "https://")):
             raise ConfigurationError(f"OTLP endpoint must be an http(s) address ending in /v1/traces; got {endpoint!r}.")
@@ -83,7 +83,7 @@ class OTLPExporter:
         self.endpoint = endpoint
         self.service_name = service_name
         self.sent = 0
-        self._client = httpx.Client(
+        self._client = httpx2.Client(
             headers={"Content-Type": "application/json", **dict(headers or {})},
             timeout=timeout,
             verify=system_trust() if verify is None else verify,
@@ -143,7 +143,7 @@ class OTLPExporter:
         for attempt in range(3):
             try:
                 response = self._client.post(self.endpoint, content=body)
-            except httpx.HTTPError as exc:
+            except httpx2.HTTPError as exc:
                 if attempt == 2:
                     raise ConnectionError(f"Could not reach the OTLP endpoint {self.endpoint}: {type(exc).__name__}") from None
 

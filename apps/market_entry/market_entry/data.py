@@ -13,13 +13,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 import orqestra as oq
 from market_entry.catalog import COUNTRIES, INDICATORS, Indicator
 
 GRAPHER = "https://ourworldindata.org/grapher"
-USER_AGENT = "market-entry-desk/1.0 (data reader; python-httpx)"  # generic: nothing about who runs it
+USER_AGENT = "market-entry-desk/1.0 (data reader; python-httpx2)"  # generic: nothing about who runs it
 
 
 class DataError(Exception):
@@ -51,13 +51,13 @@ class Series:
 
 
 class OpenData:
-    """Downloads indicator series into ``cache``. ``client``: your own ``httpx.Client`` (tests pass a fake one)."""
+    """Downloads indicator series into ``cache``. ``client``: your own ``httpx2.Client`` (tests pass a fake one)."""
 
-    def __init__(self, cache: Path, *, client: httpx.Client | None = None, max_age_hours: float = 24.0) -> None:
+    def __init__(self, cache: Path, *, client: httpx2.Client | None = None, max_age_hours: float = 24.0) -> None:
         self.cache = cache
         self.cache.mkdir(parents=True, exist_ok=True)
         self.max_age = max_age_hours * 3600
-        self._client = client or httpx.Client(timeout=30.0, verify=oq.tools.system_trust(), headers={"User-Agent": USER_AGENT})
+        self._client = client or httpx2.Client(timeout=30.0, verify=oq.tools.system_trust(), headers={"User-Agent": USER_AGENT})
 
     def series(self, indicator_id: str, countries: list[str], start: int, end: int) -> Series:
         indicator = INDICATORS.get(indicator_id)
@@ -95,7 +95,7 @@ class OpenData:
             meta = self._client.get(f"{GRAPHER}/{indicator.chart}.metadata.json", params=query)
             data.raise_for_status()
             meta.raise_for_status()
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             if not (data_file.is_file() and meta_file.is_file()):
                 raise DataError(f"Could not download {indicator.title} ({type(exc).__name__}) and there is no saved copy.") from exc
 

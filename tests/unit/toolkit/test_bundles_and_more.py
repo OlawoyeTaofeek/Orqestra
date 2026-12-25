@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -46,24 +46,24 @@ def call(tool: Any, context: Any = None, **arguments: Any) -> Any:
     return asyncio.run(tool.invoke(arguments, context))
 
 
-def service(routes: dict[str, Any]) -> tuple[Callable[[httpx.Request], httpx.Response], list[httpx.Request]]:
+def service(routes: dict[str, Any]) -> tuple[Callable[[httpx2.Request], httpx2.Response], list[httpx2.Request]]:
     """A stand-in for HTTP services: ``"METHOD host/path"`` to a JSON reply (or a function of the request)."""
-    sent: list[httpx.Request] = []
+    sent: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         sent.append(request)
         reply = routes.get(f"{request.method} {request.url.host}{request.url.path}")
 
         if reply is None:
-            return httpx.Response(404, json={"error": "no route"})
+            return httpx2.Response(404, json={"error": "no route"})
 
         value = reply(request) if callable(reply) else reply
-        return value if isinstance(value, httpx.Response) else httpx.Response(200, json=value)
+        return value if isinstance(value, httpx2.Response) else httpx2.Response(200, json=value)
 
     return handler, sent
 
 
-def body(request: httpx.Request) -> Any:
+def body(request: httpx2.Request) -> Any:
     return json.loads(request.content)
 
 
@@ -191,7 +191,7 @@ def test_searxng_needs_its_address_and_explains_a_403(monkeypatch: pytest.Monkey
 
     assert sent[0].url.params["format"] == "json" and output.content[0]["source"] == "searxng/wikipedia" and output.cost_usd is None
 
-    with offline(lambda request: httpx.Response(403)), pytest.raises(ToolExecutionError, match="add json to search: formats"):
+    with offline(lambda request: httpx2.Response(403)), pytest.raises(ToolExecutionError, match="add json to search: formats"):
         call(oq.toolkit.web_search(backend="searxng", base_url="http://search.local"), query="x")
 
 
@@ -324,7 +324,7 @@ def test_firecrawl_scrape_crawl_map_and_extract() -> None:
 
 
 def test_a_refused_bundle_key_becomes_an_error_the_model_can_read() -> None:
-    handler, _ = service({"POST api.exa.ai/answer": lambda r: httpx.Response(401, json={"error": "bad key"})})
+    handler, _ = service({"POST api.exa.ai/answer": lambda r: httpx2.Response(401, json={"error": "bad key"})})
 
     with offline(handler), pytest.raises(ToolExecutionError, match="Exa refused the key .* Check EXA_API_KEY"):
         call(bundle_tool(oq.toolkit.exa(api_key="k"), "exa_answer"), question="q")
@@ -356,11 +356,11 @@ def test_read_page_can_read_through_firecrawl_or_tavily() -> None:
 
 
 def test_read_page_with_allow_pdf_false_refuses_pdfs() -> None:
-    def site(request: httpx.Request) -> httpx.Response:
+    def site(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/robots.txt":
-            return httpx.Response(404)
+            return httpx2.Response(404)
 
-        return httpx.Response(200, content=b"%PDF-1.7 ...", headers={"content-type": "application/pdf"})
+        return httpx2.Response(200, content=b"%PDF-1.7 ...", headers={"content-type": "application/pdf"})
 
     with offline(site), pytest.raises(ToolExecutionError, match="does not read PDFs"):
         call(oq.toolkit.read_page(allow_pdf=False), url="https://example.org/report.pdf")

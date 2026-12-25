@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -40,7 +40,7 @@ MODEL = "deepseek-ai/DeepSeek-V4-Pro"
 
 
 def provider() -> HuggingFaceProvider:
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=LIST))
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, json=LIST))
 
     return HuggingFaceProvider(api_key="hf_x", transport=transport)
 
@@ -86,11 +86,11 @@ def test_price_depends_on_the_suffix() -> None:
 
 
 def test_a_response_carries_a_cost_for_the_chosen_backend() -> None:
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/models"):
-            return httpx.Response(200, json=LIST)
+            return httpx2.Response(200, json=LIST)
 
         seen.append(request)
         body: dict[str, Any] = {
@@ -99,9 +99,9 @@ def test_a_response_carries_a_cost_for_the_chosen_backend() -> None:
             "usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0},
         }
 
-        return httpx.Response(200, json=body)
+        return httpx2.Response(200, json=body)
 
-    p = HuggingFaceProvider(api_key="hf_x", transport=httpx.MockTransport(handler))
+    p = HuggingFaceProvider(api_key="hf_x", transport=httpx2.MockTransport(handler))
     asyncio.run(p.refresh_prices())
     llm = oq.LLM(f"huggingface:{MODEL}:cheapest", settings=Settings(), providers={"huggingface": p}, clock=FakeClock())
     response = llm.chat("hi")
@@ -113,7 +113,7 @@ def test_a_response_carries_a_cost_for_the_chosen_backend() -> None:
 
 def test_the_standard_models_list_works_for_any_openai_style_provider() -> None:
     body = {"data": [{"id": "a", "owned_by": "x"}, {"id": "b"}, {"nope": 1}]}
-    q = oq.providers.QwenProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body)))
+    q = oq.providers.QwenProvider(api_key="k", transport=httpx2.MockTransport(lambda r: httpx2.Response(200, json=body)))
     listings = asyncio.run(q.alist_models())
 
     assert [m.id for m in listings] == ["a", "b"] and listings[0].owned_by == "x"

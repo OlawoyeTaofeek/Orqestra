@@ -1,7 +1,7 @@
 # tests/unit/llm/providers/test_anthropic.py
 """The Anthropic adapter, offline: the exact JSON sent, replies parsed, the stream, thinking rules, errors and prices.
 
-``httpx.MockTransport`` stands in for api.anthropic.com, so every test shows what goes over the wire.
+``httpx2.MockTransport`` stands in for api.anthropic.com, so every test shows what goes over the wire.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from orqestra.core.blocks import (
@@ -53,7 +53,7 @@ from orqestra.llm import LLM, AnthropicProvider, Model, ModelCatalog, Retry, get
 from orqestra.llm.providers.anthropic import config
 from orqestra.llm.providers.anthropic.translate import build_request, safe_id
 
-Handler = Callable[[httpx.Request], httpx.Response]
+Handler = Callable[[httpx2.Request], httpx2.Response]
 
 SONNET = "claude-sonnet-5-5"
 HAIKU_45 = "claude-haiku-4-5"
@@ -103,14 +103,14 @@ class Wire:
         self.status = status
         self.reply_headers = headers or {"request-id": "req_123"}
         self.seen: list[dict[str, Any]] = []
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         self.seen.append(json.loads(request.content))
         index = min(len(self.seen) - 1, len(self.bodies) - 1)
 
-        return httpx.Response(
+        return httpx2.Response(
             self.status, json=self.bodies[index], headers=self.reply_headers
         )
 
@@ -121,7 +121,7 @@ class Wire:
 
 def llm_for(handler: Handler, model: str = SONNET, **options: Any) -> LLM:
     provider = AnthropicProvider(
-        api_key="sk-ant-test", transport=httpx.MockTransport(handler)
+        api_key="sk-ant-test", transport=httpx2.MockTransport(handler)
     )
 
     return LLM(
@@ -155,8 +155,8 @@ def sse(*events: dict[str, Any]) -> str:
 
 
 def stream_events(text: str, status: int = 200) -> Handler:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             status,
             text=text,
             headers={"content-type": "text/event-stream", "request-id": "req_s"},
@@ -1008,10 +1008,10 @@ def test_stream_without_message_stop_is_an_interruption() -> None:
 def test_stream_request_sets_stream_true() -> None:
     seen: list[dict[str, Any]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(json.loads(request.content))
 
-        return httpx.Response(
+        return httpx2.Response(
             200, text=text_stream("hi"), headers={"content-type": "text/event-stream"}
         )
 
@@ -1131,12 +1131,12 @@ def test_count_tokens_uses_the_free_endpoint_without_generation_fields() -> None
 
     seen: list[tuple[str, dict[str, Any]]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append((request.url.path, json.loads(request.content)))
 
-        return httpx.Response(200, json={"input_tokens": 42})
+        return httpx2.Response(200, json={"input_tokens": 42})
 
-    provider = AnthropicProvider(api_key="k", transport=httpx.MockTransport(handler))
+    provider = AnthropicProvider(api_key="k", transport=httpx2.MockTransport(handler))
     count = asyncio.run(provider.count_tokens(ChatRequest(messages=[system("Be brief."), user("hi")], model=SONNET, max_tokens=99)))
 
     assert count == 42

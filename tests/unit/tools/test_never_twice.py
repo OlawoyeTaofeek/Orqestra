@@ -19,7 +19,7 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -62,7 +62,7 @@ class Gateway:
             raise Crash
 
         if self.point == "reply_lost":
-            raise httpx.ReadError("connection reset after the request was sent")
+            raise httpx2.ReadError("connection reset after the request was sent")
 
         return "paid"
 

@@ -24,7 +24,7 @@ classifiers = [
 ]
 dependencies = [
     "certifi",
-    "httpx>=0.27",
+    "httpx2>=2.18.2",
     "pydantic>=2.6",
     "pyyaml>=6.0",
     "rich>=15.0.0",
@@ -44,7 +44,7 @@ Repository = "https://github.com/OlawoyeTaofeek/Orqestra"
 Issues = "https://github.com/OlawoyeTaofeek/Orqestra/issues"
 
 [project.optional-dependencies]
-# Model providers. Every provider speaks plain HTTP through httpx, so `pip install orqestra` already reaches all of
+# Model providers. Every provider speaks plain HTTP through httpx2, so `pip install orqestra` already reaches all of
 # them and these extras install nothing. They exist so `pip install "orqestra[anthropic]"` is a stable instruction
 # that keeps working if a provider ever needs a library of its own. One per provider that works today
 # (`oq.providers.provider_names()`); a provider gets its extra when its adapter is built.
@@ -88,7 +88,7 @@ vespa = []
 
 # `uv sync` installs this group by default
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio", "respx", "ruff", "mypy", "types-PyYAML", "ipykernel", "python-dotenv"]
+dev = ["pytest>=8", "pytest-asyncio", "ruff", "mypy", "types-PyYAML", "ipykernel", "python-dotenv"]
 
 [tool.hatch.version]
 path = "src/orqestra/__init__.py"

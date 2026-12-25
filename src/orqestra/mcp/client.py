@@ -32,7 +32,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
-import httpx
+import httpx2
 
 from orqestra.core.errors import (
     MCPAuthenticationError,
@@ -329,7 +329,7 @@ class HTTPTransport(Transport):
         url: The server's MCP endpoint (often ending in ``/mcp``).
         headers: Sent with every request (for example ``{"Authorization": f"Bearer {token}"}``). Never logged.
         server: The server's name, for error messages.
-        client: Your own ``httpx.AsyncClient`` (proxies, certificates). It is not closed for you.
+        client: Your own ``httpx2.AsyncClient`` (proxies, certificates). It is not closed for you.
         connect_timeout: Seconds to connect.
     """
 
@@ -339,7 +339,7 @@ class HTTPTransport(Transport):
         *,
         headers: Mapping[str, str] | None = None,
         server: str = "mcp",
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
         connect_timeout: float = 15.0,
     ) -> None:
         self.url = url
@@ -360,8 +360,8 @@ class HTTPTransport(Transport):
         if self._client is None:
             from orqestra.llm.providers._base.tls import system_trust  # the same trust store as the model providers
 
-            timeout = httpx.Timeout(connect=self._connect_timeout, read=None, write=30.0, pool=self._connect_timeout)
-            self._client = httpx.AsyncClient(timeout=timeout, verify=system_trust(), follow_redirects=True)
+            timeout = httpx2.Timeout(connect=self._connect_timeout, read=None, write=30.0, pool=self._connect_timeout)
+            self._client = httpx2.AsyncClient(timeout=timeout, verify=system_trust(), follow_redirects=True)
 
     def _request_headers(self, message: Message | None = None) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", **self.headers}
@@ -424,10 +424,10 @@ class HTTPTransport(Transport):
                         await deliver(item)
         except MCPError:
             raise
-        except httpx.HTTPError as exc:  # ConnectError: never sent; ReadError, RemoteProtocolError: may have been
+        except httpx2.HTTPError as exc:  # ConnectError: never sent; ReadError, RemoteProtocolError: may have been
             raise MCPConnectionError(f"MCP server '{self.server}' at {self.url}: {exc}", server=self.server, raw_error=exc) from exc
 
-    async def _check_status(self, response: httpx.Response) -> None:
+    async def _check_status(self, response: httpx2.Response) -> None:
         status = response.status_code
 
         if status < 400:
@@ -446,7 +446,7 @@ class HTTPTransport(Transport):
                     raise _Delivered
 
         detail = raw[:300].decode("utf-8", "replace").strip()
-        error = httpx.HTTPStatusError(f"HTTP {status}", request=response.request, response=response)
+        error = httpx2.HTTPStatusError(f"HTTP {status}", request=response.request, response=response)
 
         if status in (401, 403):
             raise MCPAuthenticationError(
@@ -485,7 +485,7 @@ class HTTPTransport(Transport):
         return f"HTTPTransport({self.url!r})"  # never the headers: they may hold a token
 
 
-async def _server_sent_messages(response: httpx.Response) -> AsyncIterator[Message]:
+async def _server_sent_messages(response: httpx2.Response) -> AsyncIterator[Message]:
     """The JSON-RPC messages in a ``text/event-stream`` body."""
     data: list[str] = []
     event = "message"

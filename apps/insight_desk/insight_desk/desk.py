@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
+import httpx2
 
 import orqestra as oq
 from insight_desk.catalog import COUNTRIES, INDICATORS, country_code
@@ -95,10 +95,10 @@ class Desk:
     Args:
         config: See ``DeskConfig``.
         llm: Your own ``oq.LLM`` (tests pass one with a fake provider).
-        http: Your own ``httpx.Client`` for the data downloads (tests pass a fake one).
+        http: Your own ``httpx2.Client`` for the data downloads (tests pass a fake one).
     """
 
-    def __init__(self, config: DeskConfig, *, llm: oq.LLM | None = None, http: httpx.Client | None = None) -> None:
+    def __init__(self, config: DeskConfig, *, llm: oq.LLM | None = None, http: httpx2.Client | None = None) -> None:
         self.config = config
         self.home = config.home
         self.home.mkdir(parents=True, exist_ok=True)

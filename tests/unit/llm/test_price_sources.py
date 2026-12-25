@@ -8,9 +8,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
-import respx
 
 import orqestra as oq
 from orqestra.core.errors import ConfigurationError, ProviderError
@@ -246,11 +245,30 @@ def test_a_total_priced_from_two_sources_says_mixed_and_keeps_the_oldest_date() 
 UPSTREAM = {"gpt-4o-mini": {**CHEAP, "litellm_provider": "openai"}}
 
 
-@respx.mock
-async def test_update_downloads_saves_and_uses_the_new_copy() -> None:
-    respx.get(LITELLM_SOURCE_URL).mock(return_value=httpx.Response(200, json=UPSTREAM))
+def _serve(monkeypatch: pytest.MonkeyPatch, response: httpx2.Response) -> list[httpx2.Request]:
+    """Answer the price download with ``response`` instead of the network; returns the requests it saw."""
+    seen: list[httpx2.Request] = []
+    real = httpx2.AsyncClient
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return response
+
+    def client(**options: Any) -> httpx2.AsyncClient:
+        return real(**options, transport=httpx2.MockTransport(handler))
+
+    monkeypatch.setattr(httpx2, "AsyncClient", client)  # update_prices imports httpx2 when it runs
+
+    return seen
+
+
+async def test_update_downloads_saves_and_uses_the_new_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _serve(monkeypatch, httpx2.Response(200, json=UPSTREAM))
 
     prices = await aupdate_prices()
+
+    assert [str(r.url) for r in seen] == [LITELLM_SOURCE_URL]
+    assert seen[0].headers["user-agent"] == "orqestra-price-update"  # generic: says nothing about who runs it
 
     target = cache_path()
     assert target is not None and target.is_file()
@@ -262,10 +280,9 @@ async def test_update_downloads_saves_and_uses_the_new_copy() -> None:
     assert reloaded is not None and reloaded.origin == str(target)
 
 
-@respx.mock
-async def test_a_failed_download_changes_nothing() -> None:
+async def test_a_failed_download_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     before = litellm_prices()
-    respx.get(LITELLM_SOURCE_URL).mock(return_value=httpx.Response(503))
+    _serve(monkeypatch, httpx2.Response(503))
 
     with pytest.raises(ProviderError):
         await aupdate_prices()
@@ -274,9 +291,8 @@ async def test_a_failed_download_changes_nothing() -> None:
     assert cache_path() is not None and not cache_path().is_file()  # type: ignore[union-attr]
 
 
-@respx.mock
-async def test_a_download_without_our_providers_is_refused() -> None:
-    respx.get(LITELLM_SOURCE_URL).mock(return_value=httpx.Response(200, json={"x": {**CHEAP, "litellm_provider": "bedrock"}}))
+async def test_a_download_without_our_providers_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve(monkeypatch, httpx2.Response(200, json={"x": {**CHEAP, "litellm_provider": "bedrock"}}))
 
     with pytest.raises(ConfigurationError, match="no prices"):
         await aupdate_prices()

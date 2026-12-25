@@ -7,7 +7,7 @@ import inspect
 import json
 import pickle
 
-import httpx
+import httpx2
 import pytest
 
 from orqestra.core import errors as E
@@ -111,8 +111,8 @@ def test_botocore_style_exception():
 
 
 def test_httpx_exceptions():
-    assert isinstance(E.error_from_exception(httpx.ReadTimeout("t")), E.ProviderTimeoutError)
-    assert isinstance(E.error_from_exception(httpx.ConnectError("t")), E.ProviderConnectionError)
+    assert isinstance(E.error_from_exception(httpx2.ReadTimeout("t")), E.ProviderTimeoutError)
+    assert isinstance(E.error_from_exception(httpx2.ConnectError("t")), E.ProviderConnectionError)
 
 
 def test_retry_after_from_headers():

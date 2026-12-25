@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from typing import Any, Literal
 from urllib.parse import quote
 
-import httpx
+import httpx2
 from pydantic import BaseModel
 
 from orqestra.core.blocks import Citation
@@ -80,10 +80,10 @@ def _make_wikipedia(*, language: str = "en", max_results: int = 3, name: str = "
     return tool(wikipedia, name=name, timeout=30.0, retries=1, max_result_chars=10_000, tags=("toolkit", "research"))
 
 
-async def _json(http: httpx.AsyncClient, url: str, params: dict[str, Any]) -> dict[str, Any]:
+async def _json(http: httpx2.AsyncClient, url: str, params: dict[str, Any]) -> dict[str, Any]:
     try:
         response = await http.get(url, params=params)
-    except httpx.HTTPError as exc:
+    except httpx2.HTTPError as exc:
         raise FetchError(f"Wikipedia could not be reached ({type(exc).__name__}).") from exc
 
     if response.status_code == 404:
@@ -198,7 +198,7 @@ def _make_arxiv(
 
                 try:
                     response = await http.get("https://export.arxiv.org/api/query", params=params)
-                except httpx.HTTPError as exc:
+                except httpx2.HTTPError as exc:
                     raise FetchError(f"arXiv could not be reached ({type(exc).__name__}).") from exc
 
                 if response.status_code not in (429, 503) or attempt:

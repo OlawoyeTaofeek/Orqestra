@@ -29,7 +29,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-import httpx
+import httpx2
 
 from orqestra.core.blocks import Citation
 from orqestra.core.errors import ConfigurationError
@@ -133,7 +133,7 @@ async def _call(service: str, variable: str, method: str, url: str, *, headers: 
     try:
         async with new_client(timeout=180.0) as http:
             response = await http.request(method, url, json=body, headers=headers)
-    except httpx.HTTPError as exc:
+    except httpx2.HTTPError as exc:
         raise ServiceError(f"{service} could not be reached ({type(exc).__name__}).") from exc
 
     code = response.status_code
@@ -153,7 +153,7 @@ async def _call(service: str, variable: str, method: str, url: str, *, headers: 
     return response.json()
 
 
-def _reason(response: httpx.Response) -> str:
+def _reason(response: httpx2.Response) -> str:
     try:
         data = response.json()
     except ValueError:

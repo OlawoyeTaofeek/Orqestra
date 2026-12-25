@@ -8,7 +8,7 @@ import json
 from collections.abc import Coroutine
 from typing import Any, TypeVar
 
-import httpx
+import httpx2
 import pytest
 
 from orqestra.core.blocks import ImagePart, TextPart
@@ -45,10 +45,10 @@ def run(coro: Coroutine[Any, Any, T]) -> T:
     return asyncio.run(coro)
 
 
-def reply(**usage: Any) -> httpx.MockTransport:
+def reply(**usage: Any) -> httpx2.MockTransport:
     body = {"id": "r", "model": "m", "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}], "usage": usage}
 
-    return httpx.MockTransport(lambda request: httpx.Response(200, json=body))
+    return httpx2.MockTransport(lambda request: httpx2.Response(200, json=body))
 
 
 def acme_catalog() -> ModelCatalog:
@@ -141,14 +141,14 @@ def test_moonshot_k3_takes_its_documented_levels() -> None:
 
 # ------------------------------------------------------------- the client
 def test_the_client_refuses_what_the_catalog_says_the_model_cannot_do_before_calling() -> None:
-    called: list[httpx.Request] = []
+    called: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         called.append(request)
 
-        return httpx.Response(500)
+        return httpx2.Response(500)
 
-    provider = style(catalog=acme_catalog(), transport=httpx.MockTransport(handler))
+    provider = style(catalog=acme_catalog(), transport=httpx2.MockTransport(handler))
     llm = LLM("acme:text-only", settings=Settings(), providers={"acme": provider}, clock=FakeClock())
     picture = [HumanMessage([TextPart(text="what is this?"), ImagePart.from_url("http://x/y.png")])]
 
@@ -215,7 +215,7 @@ def test_streamed_responses_are_priced_too() -> None:
         {"choices": [], "usage": {"prompt_tokens": 1_000, "completion_tokens": 100}},
     ]
     body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=body, headers={"content-type": "text/event-stream"}))
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, text=body, headers={"content-type": "text/event-stream"}))
     llm = LLM("acme:text-only", settings=Settings(), providers={"acme": style(catalog=acme_catalog(), transport=transport)}, clock=FakeClock())
     stream = llm.stream("hi")
     list(stream)
@@ -260,14 +260,14 @@ def test_chat_refuses_image_models_before_any_request() -> None:
     catalog = ModelCatalog.from_dict(
         {"provider": "acme", "models": {"pic": {"kind": "image", "unit_price": {"amount": 0.04, "unit": "image"}}}}
     )
-    called: list[httpx.Request] = []
+    called: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         called.append(request)
 
-        return httpx.Response(500)
+        return httpx2.Response(500)
 
-    provider = style(catalog=catalog, transport=httpx.MockTransport(handler))
+    provider = style(catalog=catalog, transport=httpx2.MockTransport(handler))
     llm = LLM("acme:pic", settings=Settings(), providers={"acme": provider}, clock=FakeClock())
 
     with pytest.raises(CapabilityMismatchError, match="image model"):

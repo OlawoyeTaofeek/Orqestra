@@ -34,7 +34,7 @@ The provider contract (read this before writing an adapter)
    format (tool-call shapes, system-prompt placement, role names, id rules).
 3. **Raise Orqestra errors only.** Map every SDK or HTTP failure to the
    ``ProviderError`` family with ``retryable`` / ``fallback_eligible`` set
-   correctly. Nothing from ``httpx``, ``openai`` or ``botocore`` may escape.
+   correctly. Nothing from ``httpx2``, ``openai`` or ``botocore`` may escape.
 4. **Do not retry or fall back inside an adapter.** Retries, fallbacks and routing
    are separate layers that need to see each failure to count, back off and trace.
 5. **Normalise.** Finish reasons through ``normalize_finish_reason``, usage through

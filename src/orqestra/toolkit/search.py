@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 from pydantic import BaseModel
 
 from orqestra.core.blocks import Citation
@@ -57,7 +57,7 @@ class SearchBackend(Protocol):
     name: str
     cost_per_search: float | None
 
-    async def search(self, http: httpx.AsyncClient, query: str, max_results: int) -> list[SearchHit]: ...
+    async def search(self, http: httpx2.AsyncClient, query: str, max_results: int) -> list[SearchHit]: ...
 
 
 # ============================================================================
@@ -79,10 +79,10 @@ class DuckDuckGo:
     def __init__(self, region: str = "wt-wt") -> None:
         self.region = region
 
-    async def search(self, http: httpx.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
+    async def search(self, http: httpx2.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
         try:
             response = await http.post("https://html.duckduckgo.com/html/", data={"q": query, "kl": self.region})
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise SearchError(f"DuckDuckGo could not be reached ({type(exc).__name__}).") from exc
 
         if response.status_code != 200 or "anomaly" in response.text[:5000].lower():
@@ -168,7 +168,7 @@ class _ServiceFailure:
     def __init__(self, name: str, variable: str) -> None:
         self.name, self.variable = name.title(), variable
 
-    def fail(self, response: httpx.Response) -> SearchError:
+    def fail(self, response: httpx2.Response) -> SearchError:
         code = response.status_code
 
         if code in (401, 403, 422):
@@ -197,25 +197,25 @@ class _Service:
         """The price reserved before a search, in US dollars."""
         raise NotImplementedError
 
-    async def _search(self, http: httpx.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
+    async def _search(self, http: httpx2.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
         raise NotImplementedError
 
     @property
     def cost_per_search(self) -> float | None:
         return self.estimate(10)
 
-    async def search(self, http: httpx.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
+    async def search(self, http: httpx2.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
         hits, _ = await self._search(http, query, max_results, await self.key.get(None))
 
         return hits
 
-    def _fail(self, response: httpx.Response) -> SearchError:
+    def _fail(self, response: httpx2.Response) -> SearchError:
         return _ServiceFailure(self.name, self.variable).fail(response)
 
-    async def _post(self, http: httpx.AsyncClient, url: str, body: dict[str, Any], headers: dict[str, str]) -> Any:
+    async def _post(self, http: httpx2.AsyncClient, url: str, body: dict[str, Any], headers: dict[str, str]) -> Any:
         try:
             response = await http.post(url, json=body, headers=headers)
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise SearchError(f"{self.name.title()} could not be reached ({type(exc).__name__}).") from exc
 
         if response.status_code != 200:
@@ -251,7 +251,7 @@ class Tavily(_Service):
     def estimate(self, max_results: int) -> float | None:
         return self.cost_per_credit
 
-    async def _search(self, http: httpx.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
+    async def _search(self, http: httpx2.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
         body = {"query": query, "max_results": max_results, "search_depth": "basic", "topic": self.topic, "auto_parameters": False, "include_usage": True}
         data = await self._post(http, "https://api.tavily.com/search", body, {"Authorization": f"Bearer {key}"})
         credits = (data.get("usage") or {}).get("credits")
@@ -291,7 +291,7 @@ class Exa(_Service):
     def estimate(self, max_results: int) -> float | None:
         return exa_estimate(max_results)
 
-    async def _search(self, http: httpx.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
+    async def _search(self, http: httpx2.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
         body = {"query": query, "numResults": max_results, "type": self.search_type, "contents": {"highlights": {"maxCharacters": 600}}}
         data = await self._post(http, "https://api.exa.ai/search", body, {"x-api-key": key})
         hits = [
@@ -344,7 +344,7 @@ class Brave(_Service):
     def estimate(self, max_results: int) -> float | None:
         return self.price
 
-    async def _search(self, http: httpx.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
+    async def _search(self, http: httpx2.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
         params: dict[str, Any] = {"q": query[:600], "count": min(max_results, 20)}
         params.update({k: v for k, v in (("country", self.country), ("search_lang", self.search_lang)) if v})
 
@@ -354,7 +354,7 @@ class Brave(_Service):
                 params=params,
                 headers={"X-Subscription-Token": key, "Accept": "application/json"},
             )
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise SearchError(f"Brave could not be reached ({type(exc).__name__}).") from exc
 
         if response.status_code != 200:
@@ -393,15 +393,15 @@ class Firecrawl(_Service):
     def estimate(self, max_results: int) -> float | None:
         return 2 * -(-max_results // 10) * self.cost_per_credit
 
-    async def _search(self, http: httpx.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
+    async def _search(self, http: httpx2.AsyncClient, query: str, max_results: int, key: str) -> tuple[list[SearchHit], float | None]:
         return await firecrawl_search(http, query, max_results, key, self.cost_per_credit)
 
 
-async def firecrawl_search(http: httpx.AsyncClient, query: str, max_results: int, key: str, cost_per_credit: float) -> tuple[list[SearchHit], float | None]:
+async def firecrawl_search(http: httpx2.AsyncClient, query: str, max_results: int, key: str, cost_per_credit: float) -> tuple[list[SearchHit], float | None]:
     """Firecrawl's v2 search: the hits and their reported cost."""
     try:
         response = await http.post("https://api.firecrawl.dev/v2/search", json={"query": query[:500], "limit": max_results}, headers={"Authorization": f"Bearer {key}"})
-    except httpx.HTTPError as exc:
+    except httpx2.HTTPError as exc:
         raise SearchError(f"Firecrawl could not be reached ({type(exc).__name__}).") from exc
 
     if response.status_code != 200:
@@ -441,12 +441,12 @@ class SearXNG:
         self.base_url = url.rstrip("/")
         self.language = language
 
-    async def search(self, http: httpx.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
+    async def search(self, http: httpx2.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
         params = {"q": query, "format": "json", **({"language": self.language} if self.language else {})}
 
         try:
             response = await http.get(f"{self.base_url}/search", params=params)
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise SearchError(f"The SearXNG server could not be reached ({type(exc).__name__}).") from exc
 
         if response.status_code == 403:
@@ -496,13 +496,13 @@ class Wikipedia:
 
         self.language = language
 
-    async def search(self, http: httpx.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
+    async def search(self, http: httpx2.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
         params: dict[str, str | int] = {"action": "query", "list": "search", "srsearch": query, "format": "json", "srlimit": max(1, min(max_results, 20)), "utf8": 1}
         base = f"https://{self.language}.wikipedia.org"
 
         try:
             response = await http.get(f"{base}/w/api.php", params=params)
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise SearchError(f"Wikipedia could not be reached ({type(exc).__name__}).") from exc
 
         if response.status_code == 403:  # seen from some networks on 2026-12-18, for every httpx client
@@ -574,7 +574,7 @@ class Auto:
 
         return self._duckduckgo
 
-    async def search(self, http: httpx.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
+    async def search(self, http: httpx2.AsyncClient, query: str, max_results: int) -> list[SearchHit]:
         chosen = self.pick()
 
         try:

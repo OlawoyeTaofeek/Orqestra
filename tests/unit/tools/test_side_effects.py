@@ -8,7 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -62,13 +62,13 @@ class Gateway:
 
         if self.fail_before_charging:
             self.fail_before_charging -= 1
-            raise httpx.ConnectError("connection refused")
+            raise httpx2.ConnectError("connection refused")
 
         self.charges.setdefault(key, amount)
 
         if self.drop_reply_after_charging:
             self.drop_reply_after_charging -= 1
-            raise httpx.ReadError("connection reset after the request was sent")
+            raise httpx2.ReadError("connection reset after the request was sent")
 
         return f"paid {amount}"
 
@@ -207,7 +207,7 @@ def test_a_lost_request_is_checked_and_run_once_more_with_the_same_key(store: Id
     def lose_first(key: str, amount: int) -> str:
         if gateway.calls == 0:
             gateway.calls += 1
-            raise httpx.ReadTimeout("no reply")  # nothing was charged, but the tool cannot know that
+            raise httpx2.ReadTimeout("no reply")  # nothing was charged, but the tool cannot know that
 
         return original(key, amount)
 
@@ -222,7 +222,7 @@ def test_when_the_check_says_it_did_not_happen_twice_the_model_hears_the_failure
     @oq.tool(side_effects=True, check=lambda effect: Outcome.not_done())
     def pay(order_id: str) -> str:
         """Charge."""
-        raise httpx.ReadTimeout("no reply")
+        raise httpx2.ReadTimeout("no reply")
 
     executor = ToolExecutor([pay], idempotency=store)
     ctx, _ = make_ctx()

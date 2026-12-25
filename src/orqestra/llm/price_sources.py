@@ -136,13 +136,13 @@ async def aupdate_prices(*, url: str = LITELLM_SOURCE_URL, timeout: float = 60.0
         ProviderError: The download failed (no network, an error answer); the prices in use do not change.
         ConfigurationError: The file was not LiteLLM's price list.
     """
-    import httpx
+    import httpx2
 
     from orqestra.core.errors import error_from_exception
     from orqestra.llm.providers._base.tls import system_trust
 
     try:
-        async with httpx.AsyncClient(timeout=timeout, verify=system_trust(), follow_redirects=True) as client:
+        async with httpx2.AsyncClient(timeout=timeout, verify=system_trust(), follow_redirects=True) as client:
             answer = await client.get(url, headers={"User-Agent": "orqestra-price-update"})
             answer.raise_for_status()
             data: Any = answer.json()

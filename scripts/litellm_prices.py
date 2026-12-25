@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 from orqestra.llm.capabilities import get_catalog
 from orqestra.llm.litellm_prices import (
@@ -37,18 +37,18 @@ COMMITS_URL = "https://api.github.com/repos/BerriAI/litellm/commits?path=model_p
 HEADERS = {"User-Agent": "orqestra-price-sync"}
 
 
-def _get(client: httpx.Client, url: str) -> httpx.Response:
+def _get(client: httpx2.Client, url: str) -> httpx2.Response:
     answer = client.get(url, headers=HEADERS)
     answer.raise_for_status()
 
     return answer
 
 
-def _commit(client: httpx.Client) -> str | None:
+def _commit(client: httpx2.Client) -> str | None:
     """The upstream commit that last changed the price file (best effort: the API may rate-limit)."""
     try:
         found = _get(client, COMMITS_URL).json()
-    except (httpx.HTTPError, ValueError):
+    except (httpx2.HTTPError, ValueError):
         return None
 
     return str(found[0]["sha"]) if isinstance(found, list) and found else None
@@ -103,7 +103,7 @@ def changes(old: LiteLLMPrices | None, new: LiteLLMPrices) -> list[str]:
 
 
 def sync(_: argparse.Namespace) -> int:
-    with httpx.Client(timeout=120, verify=system_trust(), follow_redirects=True) as client:
+    with httpx2.Client(timeout=120, verify=system_trust(), follow_redirects=True) as client:
         data: Any = _get(client, LITELLM_SOURCE_URL).json()
         license_text = _mit_text(_get(client, LICENSE_URL).text)
         commit = _commit(client)

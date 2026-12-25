@@ -7,7 +7,7 @@ import ssl
 import sys
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from orqestra.llm.providers._base import http, tls
@@ -45,22 +45,41 @@ def test_without_truststore_it_still_checks_and_still_knows_public_certificates(
     assert len(context.get_ca_certs()) > 50
 
 
-@pytest.mark.parametrize("variable", ["SSL_CERT_FILE", "SSL_CERT_DIR"])
-def test_your_own_certificate_setting_wins(variable: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(variable, "C:/company/ca")
+def test_your_own_certificate_file_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    import certifi
 
-    assert tls.system_trust() is True
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+    context = tls.system_trust()
+
+    assert isinstance(context, ssl.SSLContext) and not hasattr(context, "_ctx")  # a plain context, not truststore's
+    assert len(context.get_ca_certs()) > 50  # exactly the certificates in that file
+
+
+def test_your_own_certificate_folder_wins(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    context = tls.system_trust()
+
+    assert isinstance(context, ssl.SSLContext) and context.get_ca_certs() == []  # nothing else is trusted
+
+
+def test_a_certificate_file_that_does_not_exist_fails_at_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+
+    with pytest.raises(FileNotFoundError):
+        tls.system_trust()
 
 
 def test_every_provider_client_uses_it(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
-    real = httpx.AsyncClient
+    real = httpx2.AsyncClient
 
-    def spy(**options: Any) -> httpx.AsyncClient:
+    def spy(**options: Any) -> httpx2.AsyncClient:
         seen.update(options)
         return real(**options)
 
-    monkeypatch.setattr(http.httpx, "AsyncClient", spy)
+    monkeypatch.setattr(http.httpx2, "AsyncClient", spy)
 
     async def build() -> None:
         http.HttpTransport("https://example.com")._client()

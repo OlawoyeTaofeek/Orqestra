@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -261,39 +261,39 @@ class HttpServer:
     def __init__(self, *, require: str | None = None, sse: bool = True) -> None:
         self.require = require
         self.sse = sse
-        self.seen: list[httpx.Request] = []
+        self.seen: list[httpx2.Request] = []
         self.expire_next = False
         self.deleted = False
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.seen.append(request)
 
         if request.method == "DELETE":
             self.deleted = True
-            return httpx.Response(200)
+            return httpx2.Response(200)
 
         if self.require is not None and request.headers.get("authorization") != self.require:
-            return httpx.Response(401, text="bad token")
+            return httpx2.Response(401, text="bad token")
 
         message = json.loads(request.content)
         method, request_id = message.get("method"), message.get("id")
 
         if method != "initialize" and request.headers.get("mcp-session-id") is None:  # what older servers do (TS SDK)
             error = {"code": -32000, "message": "Bad Request: Server not initialized"}
-            return httpx.Response(400, json={"jsonrpc": "2.0", "id": None, "error": error})
+            return httpx2.Response(400, json={"jsonrpc": "2.0", "id": None, "error": error})
 
         if method == "initialize":
             body = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "web", "version": "2"}}
-            return httpx.Response(200, json={"jsonrpc": "2.0", "id": request_id, "result": body}, headers={"Mcp-Session-Id": "sess-1"})
+            return httpx2.Response(200, json={"jsonrpc": "2.0", "id": request_id, "result": body}, headers={"Mcp-Session-Id": "sess-1"})
 
         assert request.headers.get("mcp-session-id") == "sess-1" and request.headers.get("mcp-protocol-version") == "2025-06-18"
 
         if self.expire_next:
             self.expire_next = False
-            return httpx.Response(404)
+            return httpx2.Response(404)
 
         if request_id is None:  # a notification or a response
-            return httpx.Response(202)
+            return httpx2.Response(202)
 
         if method == "tools/list":
             tools = [{"name": "weather", "description": "Weather in a city.", "inputSchema": {"type": "object", "properties": {"city": {"type": "string"}}}, "annotations": {"readOnlyHint": True}}]
@@ -305,14 +305,14 @@ class HttpServer:
         reply = {"jsonrpc": "2.0", "id": request_id, "result": result}
 
         if not self.sse:
-            return httpx.Response(200, json=reply)
+            return httpx2.Response(200, json=reply)
 
         stream = f": keep-alive\n\nevent: message\ndata: {json.dumps({'jsonrpc': '2.0', 'method': 'notifications/message', 'params': {}})}\n\ndata: {json.dumps(reply)}\n\n"
-        return httpx.Response(200, text=stream, headers={"content-type": "text/event-stream"})
+        return httpx2.Response(200, text=stream, headers={"content-type": "text/event-stream"})
 
 
 def http_server(fake: HttpServer, **options: Any) -> oq.mcp.MCPServer:
-    client = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(fake.handle))
 
     return oq.mcp.http("https://tools.example.com/mcp", client=client, **options)
 
@@ -409,9 +409,9 @@ class ModernHttpServer:
 
     def __init__(self, supported: str = "2026-07-28") -> None:
         self.supported = supported
-        self.seen: list[httpx.Request] = []
+        self.seen: list[httpx2.Request] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.seen.append(request)
         assert request.method == "POST" and "mcp-session-id" not in request.headers
         message = json.loads(request.content)
@@ -419,9 +419,9 @@ class ModernHttpServer:
         meta = (message.get("params") or {}).get("_meta") or {}
         version = meta.get("io.modelcontextprotocol/protocolVersion")
 
-        def error(code: int, text: str, data: Any = None) -> httpx.Response:
+        def error(code: int, text: str, data: Any = None) -> httpx2.Response:
             body = {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": text, "data": data}}
-            return httpx.Response(400, json=body)
+            return httpx2.Response(400, json=body)
 
         if version != self.supported:
             return error(-32022, "Unsupported protocol version", {"supported": [self.supported]})
@@ -442,11 +442,11 @@ class ModernHttpServer:
             assert header == city or header == "=?base64?" + base64.b64encode(city.encode()).decode() + "?="
             result = {"resultType": "complete", "content": [{"type": "text", "text": f"28C in {city}"}]}
 
-        return httpx.Response(200, json={"jsonrpc": "2.0", "id": request_id, "result": result})
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": request_id, "result": result})
 
 
 def modern_http(fake: ModernHttpServer, **options: Any) -> oq.mcp.MCPServer:
-    client = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(fake.handle))
 
     return oq.mcp.http("https://tools.example.com/mcp", client=client, **options)
 

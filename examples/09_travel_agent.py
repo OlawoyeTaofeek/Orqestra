@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
+import httpx2
 from pydantic import BaseModel, Field
 
 import orqestra as oq
@@ -40,7 +40,7 @@ WEATHER_CODES = {  # WMO codes used by Open-Meteo
 class Services:
     """What the tools share for one run: here, an HTTP client. Never sent to the model."""
 
-    http: httpx.AsyncClient
+    http: httpx2.AsyncClient
 
 
 # ============================================================================
@@ -169,7 +169,7 @@ class TripCard(BaseModel):
 # ============================================================================
 
 
-def main(llm: oq.LLM, city: str = "Mombasa", *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+def main(llm: oq.LLM, city: str = "Mombasa", *, transport: httpx2.AsyncBaseTransport | None = None) -> None:
     guide = oq.Agent(
         name="guide",
         description="Knows places: history, culture, sights. Ask it about a town, naming the country.",
@@ -204,7 +204,7 @@ def main(llm: oq.LLM, city: str = "Mombasa", *, transport: httpx.AsyncBaseTransp
     async def go() -> None:
         headers = {"User-Agent": "travel-agent-example/1.0 (automated reader)"}  # Wikipedia asks for one
 
-        async with httpx.AsyncClient(transport=transport, verify=oq.tools.system_trust(), headers=headers, timeout=20.0) as http:
+        async with httpx2.AsyncClient(transport=transport, verify=oq.tools.system_trust(), headers=headers, timeout=20.0) as http:
             services = Services(http)
             first = await planner.arun(f"I travel to {city} for the next 3 days. Prepare me.", session="trip", deps=services)
             card = first.output

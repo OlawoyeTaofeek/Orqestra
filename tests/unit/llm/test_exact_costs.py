@@ -11,7 +11,7 @@ import asyncio
 import json
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -301,10 +301,10 @@ def test_a_budget_reserves_at_the_requested_tier_and_refuses_an_unknown_one() ->
 # ============================================================================
 
 
-def _reply(usage: dict[str, Any], **extra: Any) -> httpx.MockTransport:
+def _reply(usage: dict[str, Any], **extra: Any) -> httpx2.MockTransport:
     body = {"id": "r", "model": "m", "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}], "usage": usage, **extra}
 
-    return httpx.MockTransport(lambda request: httpx.Response(200, json=body))
+    return httpx2.MockTransport(lambda request: httpx2.Response(200, json=body))
 
 
 def _chat(provider: Any) -> Usage:
@@ -357,7 +357,7 @@ def test_streamed_usage_carries_the_reported_cost() -> None:
         {"id": "r", "model": "m", "choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.001}},
     ]
     text = "\n\n".join([*(f"data: {json.dumps(c)}" for c in chunks), "data: [DONE]"]) + "\n\n"
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=text, headers={"content-type": "text/event-stream"}))
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, text=text, headers={"content-type": "text/event-stream"}))
     provider = OpenRouterProvider(api_key="k", transport=transport)
 
     async def usage_events() -> list[UsageEvent]:

@@ -19,13 +19,13 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
-import httpx
+import httpx2
 
 from orqestra.llm.providers._base.tls import system_trust
 
 __all__ = ["USER_AGENT", "BlockedAddressError", "FetchError", "Fetched", "check_url", "fetch", "new_client"]
 
-USER_AGENT = "agent-toolkit/1.0 (automated reader; python-httpx)"
+USER_AGENT = "agent-toolkit/1.0 (automated reader; python-httpx2)"
 """Says honestly that an automated reader is calling, without naming the application or anyone behind it."""
 
 
@@ -47,18 +47,18 @@ class Fetched:
 
 
 # Set by oq.toolkit.testing.offline(): every request goes to a test handler, every host name to a fake address.
-TRANSPORT: ContextVar[httpx.AsyncBaseTransport | None] = ContextVar("orqestra_toolkit_transport", default=None)
+TRANSPORT: ContextVar[httpx2.AsyncBaseTransport | None] = ContextVar("orqestra_toolkit_transport", default=None)
 RESOLVER: ContextVar[Callable[[str], list[str]] | None] = ContextVar("orqestra_toolkit_resolver", default=None)
 
 
-def new_client(*, timeout: float = 20.0) -> httpx.AsyncClient:
+def new_client(*, timeout: float = 20.0) -> httpx2.AsyncClient:
     """An HTTP client for tools: your computer's certificates, a clear user agent, redirects followed by ``fetch``."""
     transport = TRANSPORT.get()
 
     if transport is not None:
-        return httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False, headers={"User-Agent": USER_AGENT})
+        return httpx2.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False, headers={"User-Agent": USER_AGENT})
 
-    return httpx.AsyncClient(verify=system_trust(), timeout=timeout, follow_redirects=False, headers={"User-Agent": USER_AGENT})
+    return httpx2.AsyncClient(verify=system_trust(), timeout=timeout, follow_redirects=False, headers={"User-Agent": USER_AGENT})
 
 
 async def check_url(url: str, *, allow_private: bool = False) -> str:
@@ -109,7 +109,7 @@ def _checked(url: str, host: str, addresses: list[ipaddress.IPv4Address | ipaddr
 
 
 async def fetch(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     url: str,
     *,
     max_bytes: int,
@@ -153,9 +153,9 @@ async def fetch(
                         break
 
                 return Fetched(str(response.url), response.status_code, response.headers.get("content-type", ""), bytes(body), truncated)
-        except httpx.TimeoutException as exc:
+        except httpx2.TimeoutException as exc:
             raise FetchError(f"{current} took too long to answer.") from exc
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise FetchError(f"Could not reach {current}: {type(exc).__name__}.") from exc
 
     raise FetchError(f"{url} redirected more than {max_redirects} times.")

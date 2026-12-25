@@ -8,7 +8,7 @@ same text, same tool calls, same usage, same errors, same stream shape. Provider
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 from pydantic import BaseModel
 
@@ -172,7 +172,7 @@ def test_a_stream_that_is_cut_off_is_an_error_with_the_partial_text(case: Case) 
 def test_http_errors_become_our_errors(
     case: Case, streaming: bool, status: int, message: str, error: type[oq.ProviderError], retryable: bool
 ) -> None:
-    llm = client(case, Server(httpx.Response(status, json=case.wire.error(status, message), headers={"retry-after": "7"})))
+    llm = client(case, Server(httpx2.Response(status, json=case.wire.error(status, message), headers={"retry-after": "7"})))
 
     with pytest.raises(error) as info:
         if streaming:
@@ -189,7 +189,7 @@ def test_http_errors_become_our_errors(
 
 @each_provider
 def test_network_failures_become_our_errors(case: Case) -> None:
-    for raised, expected in ((httpx.ReadTimeout("slow"), oq.errors.ProviderTimeoutError), (httpx.ConnectError("down"), oq.errors.ProviderConnectionError)):
+    for raised, expected in ((httpx2.ReadTimeout("slow"), oq.errors.ProviderTimeoutError), (httpx2.ConnectError("down"), oq.errors.ProviderConnectionError)):
         with pytest.raises(expected) as info:
             client(case, Server(raised)).chat("hi")
 
@@ -199,4 +199,4 @@ def test_network_failures_become_our_errors(case: Case) -> None:
 @each_provider
 def test_a_reply_that_is_not_json_is_our_error(case: Case) -> None:
     with pytest.raises(oq.ProviderError):
-        client(case, Server(httpx.Response(200, text="<html>gateway</html>"))).chat("hi")
+        client(case, Server(httpx2.Response(200, text="<html>gateway</html>"))).chat("hi")

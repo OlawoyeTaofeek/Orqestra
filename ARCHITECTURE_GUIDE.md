@@ -43,7 +43,7 @@ Every statement here was checked against the code on that date. Three labels kee
 | Top-level public names (`oq.X`) | 49 |
 | Names in public modules (`oq.errors.X`, `oq.tools.X`, ...) | about 700 |
 | Error types | 137 |
-| Base dependencies | `httpx`, `pydantic`, `pyyaml`, `rich`, `certifi`, `typing-extensions`, `truststore` (Windows and macOS) |
+| Base dependencies | `httpx2`, `pydantic`, `pyyaml`, `rich`, `certifi`, `typing-extensions`, `truststore` (Windows and macOS) |
 | CI | lint, `mypy --strict`, export check, tests on Linux, macOS and Windows with Python 3.11 to 3.13, wheel build and install. All green on `f1aa92f`. |
 
 Where the code is:
@@ -116,7 +116,7 @@ Follow `agent.run("Refund order 1001")` from start to finish. Each step names th
    4. `run_with_retry` calls the provider adapter, with retries and backoff on the same model.
    5. If that model fails for good and the error allows it, the next model in the chain takes over (fallback). Each try is recorded as an `Attempt`.
    6. `_finish` applies the price, settles the budget with the real usage, parses typed output, runs `llm.after` hooks and emits `LLMRequestCompleted`.
-4. **The provider adapter** ([llm/providers/](src/orqestra/llm/providers/)) turns Orqestra's neutral request into that company's HTTP format with `httpx`, and turns the answer back. Errors become Orqestra error types.
+4. **The provider adapter** ([llm/providers/](src/orqestra/llm/providers/)) turns Orqestra's neutral request into that company's HTTP format with `httpx2` (the maintained fork of `httpx`), and turns the answer back. Errors become Orqestra error types.
 5. **Tools.** If the model asked for tools, the `ToolExecutor` ([tools/executor.py](src/orqestra/tools/executor.py)) runs each call through:
    - resolve the tool and check its arguments;
    - `tool.before` hooks;
@@ -259,7 +259,7 @@ answer you can give.
 
 #### 3.7 Our own HTTP adapters, not the providers' SDKs
 
-- **What.** Each provider is a folder with its own translation to and from its HTTP API, using `httpx`. The
+- **What.** Each provider is a folder with its own translation to and from its HTTP API, using `httpx2`. The
   `openai`, `anthropic` and `google-genai` packages are not used. OpenAI-compatible providers (Groq, Together,
   DeepSeek, Fireworks, Mistral, xAI, OpenRouter, Qwen, Ollama, Moonshot) share one base class.
 - **Where.**

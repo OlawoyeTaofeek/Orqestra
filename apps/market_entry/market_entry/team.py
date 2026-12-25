@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
+import httpx2
 
 import orqestra as oq
 from market_entry.catalog import COUNTRIES, INDICATORS, country_code
@@ -94,7 +94,7 @@ class MarketEntryDesk:
     Args:
         config: See ``DeskConfig``.
         llms: Your own models per role (``{"lead": ..., "worker": ..., "reviewer": ...}``); tests pass fakes.
-        http: Your own ``httpx.Client`` for data downloads (tests pass a fake).
+        http: Your own ``httpx2.Client`` for data downloads (tests pass a fake).
         search: The web search tool (default: Tavily, ``TAVILY_API_KEY``); tests pass a fake.
         read_page: The page reader (default: the toolkit's).
     """
@@ -104,7 +104,7 @@ class MarketEntryDesk:
         config: DeskConfig | None = None,
         *,
         llms: Mapping[str, oq.LLM] | None = None,
-        http: httpx.Client | None = None,
+        http: httpx2.Client | None = None,
         search: Any = None,
         read_page: Any = None,
     ) -> None:

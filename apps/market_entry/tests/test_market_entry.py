@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -24,13 +24,13 @@ CSV = "entity,code,year,it_net_user_zs\nKenya,KEN,2021,35.0\nKenya,KEN,2022,40.0
 META = {"columns": {"it_net_user_zs": {"citationShort": "ITU (2024)"}}, "chart": {"citation": "ITU"}}
 
 
-def owid() -> httpx.Client:
-    def handle(request: httpx.Request) -> httpx.Response:
+def owid() -> httpx2.Client:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith(".metadata.json"):
-            return httpx.Response(200, json=META)
-        return httpx.Response(200, text=CSV)
+            return httpx2.Response(200, json=META)
+        return httpx2.Response(200, text=CSV)
 
-    return httpx.Client(transport=httpx.MockTransport(handle))
+    return httpx2.Client(transport=httpx2.MockTransport(handle))
 
 
 @oq.tool
