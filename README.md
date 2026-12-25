@@ -52,6 +52,15 @@ pip install "orqestra @ git+https://github.com/OlawoyeTaofeek/Orqestra.git"
 
 Orqestra is not on PyPI yet; `pip install orqestra` will work after the first release ([how releases are made](docs/releasing.md)).
 
+Every model provider works with the plain install. Optional extras add libraries for specific features:
+
+| Extra | Adds |
+|---|---|
+| `postgres`, `redis` | Session stores shared by several machines |
+| `huggingface` | Embeddings, images, speech and video through Hugging Face |
+| one per provider, such as `anthropic`, `gemini`, `groq` | Nothing yet: every provider already works with the plain install |
+| `pgvector`, `qdrant`, `chroma`, `pinecone`, `weaviate`, `milvus`, `lancedb`, `faiss`, `elasticsearch`, `opensearch`, `mongodb`, `azure-search`, `turbopuffer`, `vespa` | **Nothing yet.** Vector stores are planned, not built; each extra gets its library in the release that adds its store |
+
 Then set the key of the provider you use, for example `OPENAI_API_KEY`. Keys are read from the environment and are
 never written in code or config files. The [provider guide](docs/providers.md) lists every provider and its variable.
 

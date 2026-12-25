@@ -1,0 +1,53 @@
+# Refreshes Orqestra's copy of LiteLLM's price list every week and opens a pull request when prices changed.
+# A person reviews the changes before they reach users (see docs/providers.md, "Where prices come from").
+#
+# One-time setup: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+name: Prices
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"  # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v9.0.0
+      - run: uv sync --locked
+      - name: Download LiteLLM's prices and update the snapshot
+        run: uv run python scripts/litellm_prices.py sync | tee sync.txt
+      - name: Compare with models.json
+        run: uv run python scripts/litellm_prices.py compare --markdown > compare.md
+      - name: Open a pull request if prices changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- src/orqestra/llm/data/litellm_prices.json; then
+            echo "No price changes."
+            exit 0
+          fi
+          branch="prices/$(date -u +%Y-%m-%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add src/orqestra/llm/data/litellm_prices.json
+          git commit -m "Update LiteLLM prices ($(date -u +%Y-%m-%d))"
+          git push --force origin "$branch"
+          {
+            echo "Weekly refresh of the LiteLLM price snapshot. Check the changes below before merging:"
+            echo "a wrong upstream price would reach every user's cost figures."
+            echo
+            echo '```'
+            head -c 60000 sync.txt
+            echo '```'
+            echo
+            head -c 60000 compare.md
+          } > body.md
+          gh pr create --base main --head "$branch" --title "Update LiteLLM prices ($(date -u +%Y-%m-%d))" --body-file body.md \
+            || gh pr edit "$branch" --body-file body.md

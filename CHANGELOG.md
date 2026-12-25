@@ -7,6 +7,27 @@ every such change is listed here.
 ## [Unreleased]
 
 ### Added
+- Prices from LiteLLM's community price list (MIT licence; the data file only, not the `litellm` package). A filtered
+  snapshot ships with Orqestra (861 chat models from 13 providers, upstream commit `c5c31c5`, 2026-12-20) and works
+  offline. The order is: your own price, the provider's live list, LiteLLM, then `models.json`. Every cost now carries
+  `usage.price_source` and `usage.price_checked_on`. `oq.catalog.update_prices()` downloads a newer copy on request,
+  `oq.catalog.set_price_sources(...)` changes the order, `scripts/litellm_prices.py` syncs and compares, and a weekly
+  workflow (`.github/workflows/prices.yml`) opens a pull request when prices change. `price_for` now follows the same
+  order as calls.
+- Exact costs, or none. Costs the provider reports (OpenRouter `usage.cost`, xAI `usage.cost_in_usd_ticks`) are used
+  as they are (`price_source="provider"`). Prices now carry service tiers, audio, reasoning, one-hour and extended
+  cache writes, explicit-cache reads and charges Orqestra cannot count (`Price.service_tiers`, `audio_input`,
+  `audio_output`, `cached_audio_input`, `reasoning_output`, `cache_write_1h`, `cache_write_extended`,
+  `cached_input_explicit`, `unpriced_units`), all read from every LiteLLM cost field. A cost that cannot be computed
+  exactly is `None` with the reason in the new `usage.price_note`; a cost that may be too high says "upper bound".
+  `Price.breakdown()` returns both. Gemini's audio tokens are counted apart from text. Budgets reserve a call at the
+  price of the service tier it asks for.
+- An install extra for every working provider (`anthropic`, `deepseek`, `fireworks`, `gemini`, `mistral`, `moonshot`,
+  `openrouter`, `qwen`, `xai`, joining `openai`, `groq`, `together`, `ollama`). They install nothing: every provider
+  already works with the plain install.
+- Install names reserved for planned vector stores (`pgvector`, `qdrant`, `chroma`, `pinecone`, `weaviate`, `milvus`,
+  `lancedb`, `faiss`, `elasticsearch`, `opensearch`, `mongodb`, `azure-search`, `turbopuffer`, `vespa`). No vector
+  store exists yet, so they install and enable nothing until each store is built.
 - Release workflow (`.github/workflows/release.yml`): PyPI Trusted Publishing, TestPyPI on a manual run, PyPI on a
   GitHub release, with the tests, a tag/version check and a clean-install check first. Steps in `docs/releasing.md`.
 - The local trace UI: `orqestra ui [--db FILE] [--port 7860]` (also `orqestra.ui.TraceServer` for notebooks and
@@ -191,6 +212,13 @@ every such change is listed here.
   place until version 0.2.
 
 ### Fixed
+- Costs that were too low or wrong: calls on priority, flex or batch tiers were priced at the standard rate, audio
+  tokens at the text rate, one-hour cache writes at the five-minute rate, and cache writes with no known rate at the
+  input rate. A long-prompt step LiteLLM described only partly was dropped, pricing long prompts at the short-prompt
+  rate. Each of these now gives the right rate, or no cost with the reason.
+- Five wrong prices in `models.json`, found by comparing with LiteLLM and confirmed on the official pages on 2026-12-19:
+  OpenAI `gpt-5.6-sol` ($5 / $30, not $4 / $20), Groq `openai/gpt-oss-120b` ($0.33 / $0.71), `openai/gpt-oss-20b` and
+  `openai/gpt-oss-safeguard-20b` ($0.17 / $0.36), and Together `zai-org/GLM-5.3` ($1.26 / $3.96, from Together's API).
 - CI: types and tests now install every extra (`uv sync --locked --all-extras`), so the Redis, Postgres and Hugging
   Face modules type-check there as they do locally; `pythonpath = ["."]` lets `uv run pytest` import the shared test
   helpers; the path-escape test accepts Linux's answer for a Windows drive path. Reproduced on Ubuntu (WSL) with the

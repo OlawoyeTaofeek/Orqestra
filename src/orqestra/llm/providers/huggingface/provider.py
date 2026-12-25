@@ -26,6 +26,7 @@ from typing import Any
 from orqestra.core.types import ModelCapabilities
 from orqestra.llm.capabilities import ModelInfo
 from orqestra.llm.listing import ModelListing, ProviderOffer
+from orqestra.llm.price_sources import NOT_PRICED, PriceLookup, live
 from orqestra.llm.pricing import Price
 from orqestra.llm.providers._base.openai_style import OpenAIStyleProvider
 from orqestra.llm.providers.huggingface import config
@@ -107,11 +108,11 @@ class HuggingFaceProvider(OpenAIStyleProvider):
     def catalog_reasoning_efforts(self, model: str) -> tuple[str, ...] | None:
         return super().catalog_reasoning_efforts(self.split_model(model)[0])
 
-    def price(self, model: str) -> Price | None:
-        """Your override, else the live list (after ``refresh_prices()``), else the catalog, else ``None``."""
-        explicit = super().price(model)
+    def priced(self, model: str) -> PriceLookup:
+        """Your override, else the live list (after ``refresh_prices()``), else the shared lists, else unpriced."""
+        explicit = super().priced(model)
 
-        if explicit is not None:
+        if explicit.price is not None:
             return explicit
 
         base, policy = self.split_model(model)
@@ -124,6 +125,6 @@ class HuggingFaceProvider(OpenAIStyleProvider):
                 offer = listing.highest_price()  # undecidable policy: never below the bill
 
             if offer is not None and offer.input_price is not None and offer.output_price is not None:
-                return Price(input=offer.input_price, output=offer.output_price)
+                return live(Price(input=offer.input_price, output=offer.output_price))
 
-        return super().price(base) if base != model else None
+        return super().priced(base) if base != model else NOT_PRICED

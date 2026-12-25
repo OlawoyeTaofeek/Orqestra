@@ -40,7 +40,7 @@ PUBLIC: dict[str, tuple[str, list[str]]] = {
     "settings": ("Configuration from ``llm.yml``, the environment or code.", ["core.settings", "llm.model"]),
     "protocols": ("Interfaces to implement when you extend Orqestra.", ["core.protocols"]),
     "routing": ("Which model goes first, when to retry and when to fall back.", ["llm.routing", "llm.retry"]),
-    "catalog": ("What each model can do and what it costs.", ["llm.capabilities", "llm.pricing", "llm.listing"]),
+    "catalog": ("What each model can do and what it costs.", ["llm.capabilities", "llm.pricing", "llm.listing", "llm.price_sources", "llm.litellm_prices"]),
     "media": ("Embeddings, images, speech, transcription and video.", ["llm.media", "core.media"]),
     "providers": ("The adapters that talk to each AI company, and how to add one.", ["llm.providers", "llm.registry"]),
     "serialization": ("Saving and loading Orqestra objects, redaction and ids.", ["core.serialization", "core.ids"]),

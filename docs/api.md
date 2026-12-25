@@ -79,7 +79,7 @@ oq.errors.RateLimitError           # everything else is in a module
 | [`oq.settings`](#oqsettings) | Configuration from `llm.yml`, the environment or code. | 25 |
 | [`oq.protocols`](#oqprotocols) | Interfaces to implement when you extend Orqestra. | 37 |
 | [`oq.routing`](#oqrouting) | Which model goes first, when to retry and when to fall back. | 17 |
-| [`oq.catalog`](#oqcatalog) | What each model can do and what it costs. | 21 |
+| [`oq.catalog`](#oqcatalog) | What each model can do and what it costs. | 36 |
 | [`oq.media`](#oqmedia) | Embeddings, images, speech, transcription and video. | 22 |
 | [`oq.providers`](#oqproviders) | The adapters that talk to each AI company, and how to add one. | 25 |
 | [`oq.serialization`](#oqserialization) | Saving and loading Orqestra objects, redaction and ids. | 36 |
@@ -134,7 +134,7 @@ oq.errors.RateLimitError           # everything else is in a module
 
 ### `oq.catalog`
 
-`HOSTED_TOOL_PRICES`, `ModelCatalog`, `ModelInfo`, `ModelKind`, `ModelListing`, `Price`, `PriceTier`, `PriceUnit`, `ProviderOffer`, `UnitPrice`, `apply_cost`, `capabilities_for`, `catalog_names`, `get_catalog`, `model_info`, `price_for`, `price_from_entry`, `register_catalog`, `require_price`, `unregister_catalog`, `with_hosted_calls`
+`CostResult`, `HOSTED_TOOL_PRICES`, `LITELLM_PROVIDERS`, `LITELLM_SOURCE_URL`, `LiteLLMPrices`, `ModelCatalog`, `ModelInfo`, `ModelKind`, `ModelListing`, `Price`, `PriceLookup`, `PriceSource`, `PriceTier`, `PriceUnit`, `ProviderOffer`, `STANDARD_SERVICE_TIERS`, `UnitPrice`, `apply_cost`, `aupdate_prices`, `capabilities_for`, `catalog_names`, `get_catalog`, `litellm_prices`, `litellm_snapshot_from_upstream`, `model_info`, `price_for`, `price_from_entry`, `price_sources`, `register_catalog`, `require_price`, `service_tier_name`, `set_price_sources`, `shared_price`, `unregister_catalog`, `update_prices`, `with_hosted_calls`
 
 ### `oq.media`
 

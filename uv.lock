@@ -993,7 +993,7 @@ requires-dist = [
     { name = "truststore", marker = "sys_platform == 'darwin' or sys_platform == 'win32'", specifier = ">=0.10" },
     { name = "typing-extensions", specifier = ">=4.7" },
 ]
-provides-extras = ["groq", "huggingface", "ollama", "openai", "postgres", "redis", "together"]
+provides-extras = ["anthropic", "azure-search", "chroma", "deepseek", "elasticsearch", "faiss", "fireworks", "gemini", "groq", "huggingface", "lancedb", "milvus", "mistral", "mongodb", "moonshot", "ollama", "openai", "openrouter", "opensearch", "pgvector", "pinecone", "postgres", "qdrant", "qwen", "redis", "together", "turbopuffer", "vespa", "weaviate", "xai"]
 
 [package.metadata.requires-dev]
 dev = [

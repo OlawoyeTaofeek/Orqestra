@@ -7,7 +7,7 @@ from datetime import date
 
 import pytest
 
-from orqestra.llm import ModelCatalog, catalog_names, get_catalog, price_for
+from orqestra.llm import ModelCatalog, catalog_names, get_catalog
 from orqestra.llm.providers.deepseek import config as deepseek
 from orqestra.llm.providers.fireworks import config as fireworks
 from orqestra.llm.providers.groq import config as groq
@@ -105,7 +105,7 @@ def test_key_facts_are_where_the_docs_put_them() -> None:
         and grok.pricing is not None
         and grok.pricing.valid_up_to_input_tokens == 200_000
     )
-    assert price_for("xai", "grok-4.7") is grok.pricing
+    assert xai.CATALOG.price("grok-4.7") is grok.pricing
 
     kimi = moonshot.CATALOG.get("kimi-k3")
 
@@ -187,14 +187,14 @@ def test_openai_key_facts_for_the_newer_models() -> None:
     sol = openai.CATALOG.get("gpt-5.6")  # an alias of gpt-5.6-sol
 
     assert sol is not None and sol.id == "gpt-5.6-sol" and sol.pricing is not None
-    assert (sol.pricing.input, sol.pricing.output, sol.pricing.cache_write) == (
-        4.0,
-        20.0,
+    assert (sol.pricing.input, sol.pricing.output, sol.pricing.cache_write) == (  # corrected 2026-12-19
         5.0,
+        30.0,
+        6.25,
     )
     assert (
         sol.pricing.tiers[0].above_input_tokens == 272_000
-        and sol.pricing.tiers[0].output == 30.0
+        and sol.pricing.tiers[0].output == 45.0
     )
 
     pro = openai.CATALOG.get("gpt-5.5-pro")

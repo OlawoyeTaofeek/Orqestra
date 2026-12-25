@@ -44,18 +44,47 @@ Repository = "https://github.com/OlawoyeTaofeek/Orqestra"
 Issues = "https://github.com/OlawoyeTaofeek/Orqestra/issues"
 
 [project.optional-dependencies]
-# Providers that speak plain HTTP need nothing beyond the core dependencies. These extras exist so
-# `pip install "orqestra[groq]"` is a stable instruction, and gain real dependencies only if a provider needs one.
-openai = []
+# Model providers. Every provider speaks plain HTTP through httpx, so `pip install orqestra` already reaches all of
+# them and these extras install nothing. They exist so `pip install "orqestra[anthropic]"` is a stable instruction
+# that keeps working if a provider ever needs a library of its own. One per provider that works today
+# (`oq.providers.provider_names()`); a provider gets its extra when its adapter is built.
+anthropic = []
+deepseek = []
+fireworks = []
+gemini = []
 groq = []
-together = []
+mistral = []
+moonshot = []
 ollama = []
-# Embeddings, images, video and speech through Hugging Face's own client (chat does not need this extra):
+openai = []
+openrouter = []
+qwen = []
+together = []
+xai = []
+# Chat works without it; embeddings, images, video and speech go through Hugging Face's own client:
 huggingface = ["huggingface_hub>=1.0", "numpy", "pillow"]
+
 # Session stores shared by workers on several machines:
 postgres = ["psycopg[binary]>=3.2", "psycopg-pool>=3.2"]
 redis = ["redis>=5"]
-# An extra is added when its feature exists, not before.
+
+# Vector databases: PLANNED, NOT BUILT. Orqestra has no vector store yet (Knowledge, ROADMAP Stage 6), so these
+# install nothing and enable nothing. They reserve the install names; each one gains its client library in the same
+# release that adds its store. A local SQLite vector store is planned to need no extra.
+pgvector = []
+qdrant = []
+chroma = []
+pinecone = []
+weaviate = []
+milvus = []
+lancedb = []
+faiss = []
+elasticsearch = []
+opensearch = []
+mongodb = []
+azure-search = []
+turbopuffer = []
+vespa = []
 
 # `uv sync` installs this group by default
 [dependency-groups]

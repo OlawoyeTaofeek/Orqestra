@@ -137,10 +137,11 @@
         "regex_output": true
       },
       "pricing": {
-        "input": 1.4,
-        "output": 4.4,
-        "cached_input": 0.26
-      }
+        "input": 1.26,
+        "output": 3.96,
+        "cached_input": 0.234
+      },
+      "notes": "Price corrected 2026-12-19 from Together's own model list API (GET /v1/models)."
     },
     "zai-org/GLM-5.3-Flash": {
       "name": "GLM-5.3 Flash",

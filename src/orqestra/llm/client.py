@@ -66,6 +66,7 @@ from orqestra.core.events import (
 )
 from orqestra.core.hooks import HookManager
 from orqestra.core.ids import new_request_id
+from orqestra.core.blocks import AudioPart, ImagePart, VideoPart
 from orqestra.core.messages import SystemMessage, coerce_messages
 from orqestra.core.protocols import Clock, Provider
 from orqestra.core.settings import (
@@ -78,10 +79,12 @@ from orqestra.core.settings import (
 )
 from orqestra.core.typed_output import is_structured_type
 from orqestra.core.types import Attempt, ChatRequest, ChatResponse, RoutingDecision
-from orqestra.llm.budgeting import reserve_call
+from orqestra.core.usage import Usage
+from orqestra.llm.budgeting import requested_service_tier, reserve_call
 from orqestra.llm.capabilities import ModelInfo, get_catalog
 from orqestra.llm.model import as_entries
-from orqestra.llm.pricing import Price, apply_cost, price_from_entry
+from orqestra.llm.price_sources import PriceLookup, shared_price
+from orqestra.llm.pricing import service_tier_name, Price, apply_cost, price_from_entry
 from orqestra.llm.registry import get_provider_factory
 from orqestra.llm.retry import run_with_retry
 from orqestra.llm.routing.fallback import FallbackState, root_error, should_fall_back
@@ -206,12 +209,19 @@ class LLM:
         self._require_chat_model(provider, name, ref.model)
         capabilities = entry.capabilities if entry is not None and entry.capabilities is not None else provider.capabilities(ref.model)
 
-        price = self._catalog_price(provider, name, ref.model)
+        found = self._catalog_price(provider, name, ref.model)
+        lookup = found
 
         if entry is not None:
-            price = price_from_entry(entry, price)
+            mine = price_from_entry(entry, found.price)
 
-        return Target(provider, name, ref.model, self.settings.request_defaults(wanted), capabilities, price, id=entry.id if entry else None)
+            if mine is not found.price:  # the entry set its own rates
+                lookup = PriceLookup(mine, "yours")
+
+        return Target(
+            provider, name, ref.model, self.settings.request_defaults(wanted), capabilities, lookup.price,
+            id=entry.id if entry else None, price_source=lookup.source, price_checked_on=lookup.checked_on,
+        )
 
     @staticmethod
     def _require_chat_model(provider: Provider, name: str, model: str) -> None:
@@ -232,18 +242,28 @@ class LLM:
             )
 
     @staticmethod
-    def _catalog_price(provider: Provider, name: str, model: str) -> Price | None:
-        """The provider's own price for ``model``; providers that are not ``BaseProvider`` fall back to the catalog by name."""
+    def _catalog_price(provider: Provider, name: str, model: str) -> PriceLookup:
+        """The provider's price for ``model`` and where it came from (see ``orqestra.llm.price_sources``).
+
+        Providers that are not ``BaseProvider`` fall back to the shared lists by provider name.
+        """
+        lookup = getattr(provider, "priced", None)
+
+        if callable(lookup):
+            found = lookup(model)
+
+            if isinstance(found, PriceLookup):
+                return found
+
         priced = getattr(provider, "price", None)
 
         if callable(priced):
-            found = priced(model)
+            plain = priced(model)
 
-            return found if isinstance(found, Price) else None
+            if isinstance(plain, Price):
+                return PriceLookup(plain, "yours")
 
-        catalog = get_catalog(name)
-
-        return catalog.price(model) if catalog is not None else None
+        return shared_price(name, model, get_catalog(name))
 
     def _provider(self, name: str, entry_id: str | None) -> Provider:
         if name in self._explicit:
@@ -579,7 +599,7 @@ class LLM:
                 )
             ]
             response = response.evolve(attempts=attempts, latency_ms=latency, request_id=request.request_id)
-            response = response.evolve(usage=apply_cost(response.usage, target.price))
+            response = response.evolve(usage=_priced_usage(response, request, target))
             ctx.record_usage(response.usage, hold=hold)
 
         if routing is not None:
@@ -880,6 +900,78 @@ class LLM:
 # ============================================================================
 # HELPERS
 # ============================================================================
+
+
+def _priced_usage(response: ChatResponse, request: ChatRequest, target: Target) -> Usage:
+    """The response's usage with its cost, where that cost came from, and a note when it is unknown or a bound.
+
+    A cost the provider reported itself (OpenRouter, xAI) is the most exact and is kept as it is. Otherwise the cost
+    is computed from the target's price, on the service tier that actually served the call: the one the provider
+    reported, else the one requested.
+    """
+    usage = response.usage
+
+    if usage.cost_usd is not None:  # reported by the provider: what it will bill
+        return usage if usage.price_source is not None else usage.evolve(price_source="provider")
+
+    reported = usage.provider_data.get("service_tier") or response.provider_data.get("service_tier")
+    requested = requested_service_tier(request)
+
+    if reported is not None and service_tier_name(requested) not in (None, service_tier_name(reported)):
+        # e.g. OpenAI serves "fast" and reports "priority": which rate applies is not known, so no cost is guessed
+        return usage.evolve(
+            price_note=f"the call asked for the '{requested}' service tier and the provider reported '{reported}'; "
+            "which price applies is not known"
+        )
+
+    tier = reported if reported is not None else requested
+    priced = apply_cost(
+        usage,
+        target.price,
+        service_tier=tier,
+        media=_media_kinds(request, response),
+        long_cache=_long_cache(request),
+        explicit_cache=any(getattr(part, "cache_control", None) is not None for m in request.messages for part in m.parts),
+    )
+
+    if priced.cost_usd is None:
+        return priced
+
+    return priced.evolve(price_source=target.price_source, price_checked_on=target.price_checked_on)
+
+
+def _long_cache(request: ChatRequest) -> bool:
+    """True when the request asked for a prompt-cache lifetime longer than the default (a ``ttl`` on a cache hint
+    other than five minutes, or OpenAI's ``prompt_cache_retention`` other than in-memory)."""
+    for options in request.provider_options.values():
+        if isinstance(options, Mapping) and options.get("prompt_cache_retention") not in (None, "in_memory", "in-memory"):
+            return True
+
+    for message in request.messages:
+        for part in message.parts:
+            hint = getattr(part, "cache_control", None)
+
+            if hint is not None and hint.ttl not in (None, "5m"):
+                return True
+
+    return False
+
+
+def _media_kinds(request: ChatRequest, response: ChatResponse) -> set[str]:
+    """Kinds of content some models charge per item: sent images, audio, video; returned images."""
+    kinds: set[str] = set()
+    names = {ImagePart: "image", AudioPart: "audio", VideoPart: "video"}
+
+    for message in request.messages:
+        for part in message.parts:
+            for cls, name in names.items():
+                if isinstance(part, cls):
+                    kinds.add(name)
+
+    if any(isinstance(part, ImagePart) for part in response.message.parts):
+        kinds.add("output_image")
+
+    return kinds
 
 
 def _show_live(ctx: RunContext, request_id: str, event: Any) -> None:

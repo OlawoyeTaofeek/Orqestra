@@ -64,7 +64,7 @@ from orqestra.core.messages import (
 from orqestra.core.types import ChatRequest, ChatResponse, EmbeddingRequest, EmbeddingResponse, FinishReason
 from orqestra.core.usage import Usage
 from orqestra.llm.listing import ModelListing
-from orqestra.llm.pricing import Price
+from orqestra.llm.price_sources import PriceLookup, live
 from orqestra.llm.providers._base.base import BaseProvider
 
 __all__ = ["OpenAIStyleProvider"]
@@ -322,7 +322,7 @@ class OpenAIStyleProvider(BaseProvider):
             provider=self.name,
             message=message,
             finish_reason=finish,
-            usage=Usage.from_provider(data.get("usage"), provider="openai"),
+            usage=self._usage(data),
             provider_data={k: data[k] for k in ("system_fingerprint", "service_tier") if k in data},
         )
 
@@ -425,25 +425,39 @@ class OpenAIStyleProvider(BaseProvider):
         """The live entry for ``model`` (after ``refresh_prices()``), or ``None``."""
         return self._listings.get(model)
 
-    def price(self, model: str) -> Price | None:
-        """Your override, else the live list (after ``refresh_prices()``), else the shipped catalog, else ``None``."""
-        prices = self._prices
+    def _usage(self, body: Mapping[str, Any]) -> Usage:
+        """The usage in a response body or stream chunk, with the service tier that served it and any cost the
+        provider reported (``reported_cost``)."""
+        raw = dict(body.get("usage") or {})
 
-        if isinstance(prices, Price):
-            return prices
+        if body.get("service_tier") is not None and "service_tier" not in raw:
+            raw["service_tier"] = body["service_tier"]
 
-        if prices is not None and model in prices:
-            return prices[model]
+        usage = Usage.from_provider(raw, provider="openai")
+        cost = self.reported_cost(raw)
 
-        live = self._listings.get(model)
+        return usage if cost is None else usage.evolve(cost_usd=cost, price_source="provider")
 
-        if live is not None and live.kind in (None, "chat", "embedding"):
-            found = live.to_price()
+    def reported_cost(self, usage: Mapping[str, Any]) -> float | None:
+        """The cost in US dollars the provider reported for this call, for providers that report one (default: none)."""
+        return None
 
-            if found is not None:
+    def priced(self, model: str) -> PriceLookup:
+        """Your override, else the live list (after ``refresh_prices()``), else the shared lists (LiteLLM, ``models.json``)."""
+        override = self._override_price(model)
+
+        if override.price is not None:
+            return override
+
+        listing = self._listings.get(model)
+
+        if listing is not None and listing.kind in (None, "chat", "embedding"):
+            found = live(listing.to_price())
+
+            if found.price is not None:
                 return found
 
-        return super().price(model)
+        return self.shared_price(model)
 
     def parse_listing(self, item: Mapping[str, Any]) -> ModelListing:
         """One ``/models`` entry as a ``ModelListing``. Override where a service sends more than the standard fields."""
@@ -500,7 +514,7 @@ class OpenAIStyleProvider(BaseProvider):
                     )
 
                 if chunk.get("usage"):
-                    usage = Usage.from_provider(chunk["usage"], provider="openai")
+                    usage = self._usage(chunk)
 
                     yield UsageEvent(usage=usage, cumulative=True)
 

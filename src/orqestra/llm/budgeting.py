@@ -13,6 +13,8 @@ the call still runs.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from orqestra.core.context import BudgetHold, RunContext
 from orqestra.core.types import ChatRequest
 from orqestra.llm.pricing import Price
@@ -53,6 +55,15 @@ def affordable_output(remaining: dict[str, float], input_tokens: int, price: Pri
     return min(caps) if caps else None
 
 
+def requested_service_tier(request: ChatRequest) -> object:
+    """A ``service_tier`` asked for in ``provider_options`` (any provider's section), or ``None``."""
+    for options in request.provider_options.values():
+        if isinstance(options, Mapping) and options.get("service_tier") is not None:
+            return options["service_tier"]
+
+    return None
+
+
 def reserve_call(ctx: RunContext, target: Target, request: ChatRequest) -> tuple[ChatRequest, BudgetHold | None]:
     """Reserve ``request`` on ``target`` against the run's budget.
 
@@ -69,17 +80,19 @@ def reserve_call(ctx: RunContext, target: Target, request: ChatRequest) -> tuple
     if budget is None:
         return request, None
 
-    estimate = estimate_request(request, target.price, target.capabilities)
+    # a call asking for another service tier is reserved at that tier's price, or as unpriced when it is unknown
+    price = target.price.for_service_tier(requested_service_tier(request)) if target.price is not None else None
+    estimate = estimate_request(request, price, target.capabilities)
     output_tokens = estimate.output_tokens
 
     if request.max_tokens is None:
-        affordable = affordable_output(budget.remaining(), estimate.input_tokens, target.price, output_tokens)
+        affordable = affordable_output(budget.remaining(), estimate.input_tokens, price, output_tokens)
 
         if affordable is not None and MIN_OUTPUT_TOKENS <= affordable < output_tokens:
             output_tokens = affordable
             request = request.evolve(max_tokens=affordable)
 
-    cost = None if target.price is None else target.price.estimate(estimate.input_tokens, output_tokens)
+    cost = None if price is None else price.estimate(estimate.input_tokens, output_tokens)
     hold = ctx.reserve(cost_usd=cost, input_tokens=estimate.input_tokens, output_tokens=output_tokens, label=target.label)
 
     return request, hold
