@@ -20,12 +20,13 @@ This module imports other ``core`` modules only.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeVar
 
 from .errors import SessionConflictError
 from .ids import new_id
@@ -68,6 +69,22 @@ def _add(target: dict[str, float], amounts: Mapping[str, float]) -> None:
 # ============================================================================
 # BUDGET
 # ============================================================================
+
+
+_T = TypeVar("_T")
+
+
+async def call_store(store: object, method: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
+    """Call a budget or idempotency store from async code without blocking the event loop.
+
+    The store protocols are synchronous, so they are simple to implement and ``Budget`` keeps plain properties. A
+    store that does I/O (SQLite, a database) is called in a worker thread; the in-memory stores, which do none, are
+    called directly. Every store Orqestra ships is thread-safe, and a store you write must be too.
+    """
+    if isinstance(store, (InMemoryBudgetStore, InMemoryIdempotencyStore)):
+        return method(*args, **kwargs)
+
+    return await asyncio.to_thread(method, *args, **kwargs)
 
 
 class InMemoryBudgetStore:
@@ -224,6 +241,14 @@ class InMemoryIdempotencyStore:
 
     def __repr__(self) -> str:
         return f"InMemoryIdempotencyStore({len(self._records)} records)"
+
+
+def default_idempotency_store() -> InMemoryIdempotencyStore:
+    """The store used when none is given. Marked, so a side-effecting tool warns once that its records die with the process."""
+    store = InMemoryIdempotencyStore()
+    store._implicit = True  # type: ignore[attr-defined]
+
+    return store
 
 
 # ============================================================================

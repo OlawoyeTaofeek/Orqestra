@@ -115,8 +115,6 @@ __all__ = [
     "IdempotencyStore",
     "ImageProvider",
     "Provider",
-    "RerankResult",
-    "Reranker",
     "ResponseCache",
     "SessionRecord",
     "SessionStore",
@@ -127,9 +125,6 @@ __all__ = [
     "ToolRegistry",
     "ToolSource",
     "TranscriptionProvider",
-    "VectorMatch",
-    "VectorRecord",
-    "VectorStore",
     "VideoProvider",
     "ensure_implements",
     "missing_members",
@@ -142,31 +137,6 @@ __all__ = [
 
 GuardrailStage = Literal["input", "output", "tool_input", "tool_output"]
 """Where in a run a guardrail is applied."""
-
-
-class VectorRecord(OrqestraModel):
-    """One item stored in a vector store."""
-
-    id: str
-    vector: tuple[float, ...]
-    text: str | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class VectorMatch(OrqestraModel):
-    """One search hit. Higher ``score`` is more similar (stores normalise to this)."""
-
-    id: str
-    score: float
-    text: str | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class RerankResult(OrqestraModel):
-    """One reranked document: its position in the input list and its relevance score."""
-
-    index: int = Field(ge=0)
-    score: float
 
 
 class GuardrailResult(OrqestraModel):
@@ -352,21 +322,6 @@ class TranscriptionProvider(Protocol):
         ...
 
 
-@runtime_checkable
-class Reranker(Protocol):
-    """Reorders documents by relevance to a query (Cohere, Voyage, a local cross-encoder)."""
-
-    async def rerank(
-        self,
-        query: str,
-        documents: Sequence[str],
-        *,
-        top_n: int | None = None,
-    ) -> list[RerankResult]:
-        """Results sorted best first, each pointing at its input position."""
-        ...
-
-
 # ============================================================================
 # TOOLS
 # ============================================================================
@@ -459,44 +414,6 @@ class ToolRegistry(Protocol):
     def __contains__(self, name: object) -> bool: ...
 
     def __len__(self) -> int: ...
-
-
-# ============================================================================
-# RETRIEVAL
-# ============================================================================
-
-
-@runtime_checkable
-class VectorStore(Protocol):
-    """Stores vectors and finds the nearest ones. Implemented by the in-memory,
-    SQLite, pgvector, Qdrant ... backends.
-
-    Implementations raise ``VectorStoreError`` subclasses
-    (``CollectionNotFoundError``, ``DimensionMismatchError`` ...).
-    """
-
-    async def ensure_collection(self, collection: str, *, dimensions: int) -> None:
-        """Create the collection if missing; raise ``DimensionMismatchError`` if it exists with another size."""
-        ...
-
-    async def upsert(self, collection: str, records: Sequence[VectorRecord]) -> int:
-        """Insert or replace records by id. Returns how many were written."""
-        ...
-
-    async def query(
-        self,
-        collection: str,
-        vector: Sequence[float],
-        *,
-        top_k: int = 5,
-        filter: Mapping[str, Any] | None = None,
-    ) -> list[VectorMatch]:
-        """Nearest records, most similar first, optionally filtered on metadata equality."""
-        ...
-
-    async def delete(self, collection: str, ids: Sequence[str]) -> int:
-        """Delete by id. Returns how many existed."""
-        ...
 
 
 # ============================================================================

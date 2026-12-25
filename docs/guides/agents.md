@@ -366,14 +366,16 @@ sent to LangSmith, Arize or Phoenix yet.
 tracer = oq.observability.trace(
     llm, SQLiteTraceStore("traces.db"),
     project="support-bot", environment="production", tags=["whatsapp"],
-    capture="full",            # default: each model call's messages, tools offered and reply; "metadata": none of it
+    capture="full",            # ask for content explicitly: production keeps none by default
 )
 agent.run("...", session="customer-42")   # runs with one session are shown together as a conversation
 ```
 
 `capture="full"` stores each model call's messages, tools, settings and reply, masked like everything else and cut at
-20,000 characters per value. Use `capture="metadata"` when prompts may hold personal data you must not keep: timings,
-tokens, cost, status and names remain. Several LLMs can share one event bus (`oq.LLM(..., bus=bus)`); trace the bus
+20,000 characters per value. `capture="metadata"` keeps timings, tokens, cost, status and names, and no prompts. Left
+out, it is `"full"` only in development (no `environment`, or `"development"`, `"dev"`, `"local"`, `"test"`) with every
+sink on this machine, and `"metadata"` otherwise, so customer content is not stored in production or sent to a remote
+OTLP backend unless you ask for it. Several LLMs can share one event bus (`oq.LLM(..., bus=bus)`); trace the bus
 and a team on three providers is still one trace.
 
 Open them in a browser, offline:

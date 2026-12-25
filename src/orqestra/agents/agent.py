@@ -65,7 +65,7 @@ from orqestra.core.protocols import (
     ToolSource,
     ensure_implements,
 )
-from orqestra.core.stores import InMemoryIdempotencyStore, InMemorySessionStore
+from orqestra.core.stores import InMemorySessionStore, default_idempotency_store
 from orqestra.core.typed_output import structured_schema, validate_structured
 from orqestra.core.types import ToolSpec
 from orqestra.hosted import HostedTool
@@ -469,7 +469,7 @@ class Agent(Generic[OutputT, DepsT]):
         self.output_guardrails = list(output_guardrails)
         self.guards = list(guards)
         self.approvals = approvals
-        self.idempotency: IdempotencyStore = idempotency if idempotency is not None else InMemoryIdempotencyStore()
+        self.idempotency: IdempotencyStore = idempotency if idempotency is not None else default_idempotency_store()
         self.undo_on_failure = undo_on_failure
         self.tool_timeout = tool_timeout
         self.max_handoffs = max_handoffs

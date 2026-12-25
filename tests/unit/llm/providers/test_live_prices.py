@@ -12,8 +12,8 @@ import pytest
 import orqestra as oq
 from orqestra.core.context import FakeClock
 from orqestra.core.settings import Settings, configure, reset_settings
-from orqestra.llm import HuggingFaceHub, OpenRouterProvider, TogetherProvider
 from orqestra.llm.pricing import Price
+from orqestra.providers import HuggingFaceHub, OpenRouterProvider, TogetherProvider
 
 # Shaped like Together's reference: a bare array; "pricing" holds numbers.
 TOGETHER_LIST = [

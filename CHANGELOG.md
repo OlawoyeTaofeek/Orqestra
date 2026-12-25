@@ -194,6 +194,27 @@ The first release. Everything below is new in it.
 - Examples, a quickstart, a provider guide and a 24-lesson notebook.
 
 ### Changed
+- **Hardening before 0.1.0.**
+  - **Layer rule enforced.** `scripts/check_layers.py` runs in CI. It fails when a package imports a layer above it,
+    imports the `orqestra` facade, or imports a planned package.
+  - **Planned modules fail clearly.** Importing `orqestra.rag`, `orqestra.flows`, `orqestra.memory` and the other
+    placeholders raises `ModuleNotBuiltError`, which is also an `ImportError` and a `FeatureNotBuiltError`, and names
+    the ROADMAP stage. A test fails if any module is silently empty.
+  - **Budget and idempotency stores never block the event loop.** The store protocols stay synchronous and
+    thread-safe. Async code now calls a store that does I/O (SQLite, later Redis or Postgres) in a worker thread, via
+    the new `RunContext.areserve`, `areserve_spend`, `arecord_usage`, `arecord_spend`, `acheck`, `acount_tool_call`,
+    `BudgetHold.asettle` and `BudgetHold.arelease`.
+  - **Safer defaults.**
+    - The first side-effecting tool that runs on the *default* in-memory idempotency store logs one warning per
+      process. Pass `InMemoryIdempotencyStore()` explicitly to accept the risk.
+    - Tracing keeps prompts and replies only in development with local sinks. `capture` now defaults to
+      `"metadata"` for other environments and for remote OTLP backends.
+  - **Smaller public surface.**
+    - Error classes went from 129 to 91. Alias names (`APIError`, `BadRequestError`, `Denied`, `Fatal`,
+      `MaxStepsError`, `ContextLengthExceededError`...) are gone, as are errors and protocols for unbuilt features
+      (ingestion, flows, retrieval, vector stores, reranking...).
+    - `orqestra.llm` exports only `LLM`, `Model`, `ChatStream` and `SyncChatStream`.
+    - An old name raises an `AttributeError` that says what to use.
 - The README is rewritten as the PyPI page: what Orqestra is, a table of what is built and what is planned, install,
   and a 23-step guide from the first call to durable runs, traces and testing, followed by the designed (not built)
   parts, each marked as planned. Its links are absolute, so they work on PyPI.

@@ -7,11 +7,12 @@ import httpx2
 import pytest
 
 import orqestra as oq
+from orqestra.catalog import price_for
 from orqestra.core.context import FakeClock
 from orqestra.core.errors import ConfigurationError, MissingCredentialsError
 from orqestra.core.settings import Settings
-from orqestra.llm import QwenProvider, get_provider_factory, price_for
 from orqestra.llm.providers.qwen import config
+from orqestra.providers import QwenProvider, get_provider_factory
 
 
 def test_the_default_region_is_singapore_and_each_region_has_its_own_address() -> None:

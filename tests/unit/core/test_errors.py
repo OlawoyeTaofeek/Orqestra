@@ -54,11 +54,17 @@ def test_default_instantiation_roundtrip(cls):
     copy.deepcopy(err)
 
 
-def test_aliases_are_same_class():
-    assert E.Denied is E.ToolPermissionDeniedError
-    assert E.Fatal is E.ToolFatalError
-    assert E.MaxStepsError is E.MaxIterationsExceededError
-    assert E.BadRequestError is E.InvalidRequestError
+def test_old_names_say_what_to_use_instead():
+    import orqestra.errors as public
+
+    with pytest.raises(AttributeError, match=r"use orqestra\.errors\.ProviderError"):
+        public.APIError  # noqa: B018
+    with pytest.raises(AttributeError, match=r"use orqestra\.core\.errors\.ToolPermissionDeniedError"):
+        E.Denied  # noqa: B018
+    with pytest.raises(AttributeError, match="feature that is not built yet"):
+        public.ChunkingError  # noqa: B018
+    with pytest.raises(AttributeError, match="has no attribute 'Nope'"):
+        public.Nope  # noqa: B018
 
 
 def test_raw_error_never_serialized():

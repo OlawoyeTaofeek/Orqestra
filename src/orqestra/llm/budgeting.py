@@ -13,15 +13,17 @@ the call still runs.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 
 from orqestra.core.context import BudgetHold, RunContext
+from orqestra.core.stores import InMemoryBudgetStore
 from orqestra.core.types import ChatRequest
 from orqestra.llm.pricing import Price
 from orqestra.llm.routing.estimate import estimate_request
 from orqestra.llm.routing.target import Target
 
-__all__ = ["MIN_OUTPUT_TOKENS", "affordable_output", "reserve_call"]
+__all__ = ["MIN_OUTPUT_TOKENS", "affordable_output", "areserve_call", "reserve_call"]
 
 MIN_OUTPUT_TOKENS = 16
 """The smallest ``max_tokens`` a budget may cap a call to; below it the call is refused (some providers reject less)."""
@@ -96,3 +98,13 @@ def reserve_call(ctx: RunContext, target: Target, request: ChatRequest) -> tuple
     hold = ctx.reserve(cost_usd=cost, input_tokens=estimate.input_tokens, output_tokens=output_tokens, label=target.label)
 
     return request, hold
+
+
+async def areserve_call(ctx: RunContext, target: Target, request: ChatRequest) -> tuple[ChatRequest, BudgetHold | None]:
+    """``reserve_call`` from async code: a budget store that does I/O (SQLite) is read and written off the event loop."""
+    budget = ctx.budget
+
+    if budget is None or all(isinstance(b.store, InMemoryBudgetStore) for b in budget.chain()):
+        return reserve_call(ctx, target, request)
+
+    return await asyncio.to_thread(reserve_call, ctx, target, request)

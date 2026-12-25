@@ -43,6 +43,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -92,7 +93,7 @@ from orqestra.core.protocols import (
     Tool,
     ToolRegistry,
 )
-from orqestra.core.stores import InMemoryIdempotencyStore
+from orqestra.core.stores import call_store, default_idempotency_store
 from orqestra.tools.decorator import ToolPolicy, failure_from_exception
 from orqestra.tools.effects import Outcome, call_user_function, certainly_not_done
 from orqestra.tools.guards import GuardRequest, ToolGuard, evaluate_guards
@@ -100,6 +101,8 @@ from orqestra.tools.output import ToolOutput
 from orqestra.tools.registry import Toolbox, policy_of
 
 __all__ = ["ToolExecution", "ToolExecutor", "UndoReport"]
+
+logger = logging.getLogger("orqestra.tools")
 
 # Errors that end the run instead of being reported to the model.
 _CONTROL_ERRORS = (
@@ -229,7 +232,7 @@ class ToolExecutor:
         self.max_parallel = max_parallel
         self.max_retry_delay = max_retry_delay
         self.backoff = backoff
-        self.idempotency: IdempotencyStore = idempotency if idempotency is not None else InMemoryIdempotencyStore()
+        self.idempotency: IdempotencyStore = idempotency if idempotency is not None else default_idempotency_store()
         self.claim_lease = claim_lease
 
     # ================================================================ public
@@ -323,7 +326,7 @@ class ToolExecutor:
                 arguments_valid=call.arguments_valid,
             )
         )
-        ctx.check()
+        await ctx.acheck()
 
         # 1. Resolve --------------------------------------------------------
         tool = self.tools.get(call.name)
@@ -400,7 +403,8 @@ class ToolExecutor:
             return self._rejected(ctx, call, invalid, approval=decision)  # the person's change is checked like the model's
 
         # 5. Run -----------------------------------------------------------
-        tool_ctx = ctx.tool_context(call, attempt=1, occurrence=occurrence, key=_business_key(policy, call))
+        await ctx.acount_tool_call()
+        tool_ctx = ctx.tool_context(call, attempt=1, occurrence=occurrence, key=_business_key(policy, call), counted=True)
 
         if policy.side_effects:
             return await self._run_side_effect(ctx, call, tool, tool_ctx, decision, started)
@@ -545,15 +549,19 @@ class ToolExecutor:
         """A tool that changes the world: claimed in the store first, never repeated, checked when in doubt."""
         policy = policy_of(tool)
         key = tool_ctx.idempotency_key
+
+        if getattr(self.idempotency, "_implicit", False):
+            _warn_in_memory(call.name)
+
         effect = SideEffect(tool_name=call.name, arguments=dict(call.arguments), idempotency_key=key, call_id=call.id, run_id=ctx.run_id)
-        existing = self.idempotency.claim(key, tool_name=call.name, arguments=call.arguments, run_id=ctx.run_id)
+        existing = await call_store(self.idempotency, self.idempotency.claim, key, tool_name=call.name, arguments=call.arguments, run_id=ctx.run_id)
 
         if existing is not None and existing.status == "started" and existing.run_id == ctx.run_id:
             # the same action asked for twice in this run (two identical calls at once): wait for the first one
             existing = await self._await_claim(ctx, key, policy)
 
             if existing is None:  # the first one certainly failed and gave the key back: this call may try
-                existing = self.idempotency.claim(key, tool_name=call.name, arguments=call.arguments, run_id=ctx.run_id)
+                existing = await call_store(self.idempotency, self.idempotency.claim, key, tool_name=call.name, arguments=call.arguments, run_id=ctx.run_id)
 
         if existing is not None:
             if existing.status == "completed":
@@ -576,7 +584,7 @@ class ToolExecutor:
             if outcome.status == "unknown":
                 raise self._unknown(ctx, call, key, outcome.reason)
 
-            if self.idempotency.take_over(key, token=existing.token, run_id=ctx.run_id) is None:
+            if await call_store(self.idempotency, self.idempotency.take_over, key, token=existing.token, run_id=ctx.run_id) is None:
                 raise self._unknown(ctx, call, key, "another run took the same action over at the same moment")
 
         for round_number in (1, 2):  # a second round only after the check said the first did not act
@@ -586,7 +594,7 @@ class ToolExecutor:
                 return await self._done(ctx, call, policy, effect, value, attempts, approval, started)
 
             if raised is not None and certainly_not_done(raised):
-                self.idempotency.release(key)
+                await call_store(self.idempotency, self.idempotency.release, key)
 
                 return await self._failed(ctx, call, error, attempts, approval, started)
 
@@ -599,7 +607,7 @@ class ToolExecutor:
                 raise self._unknown(ctx, call, key, outcome.reason, raw=error)
 
             if round_number == 2:  # the check says it did not act: a plain failure the model may hear about
-                self.idempotency.release(key)
+                await call_store(self.idempotency, self.idempotency.release, key)
 
                 return await self._failed(ctx, call, error, attempts, approval, started)
 
@@ -609,12 +617,12 @@ class ToolExecutor:
         """Wait (up to the tool's timeout) for a claim held by this run to finish; the record then, or ``None`` if released."""
         limit = policy.timeout if policy.timeout is not None else (self.default_timeout or 60.0)
         deadline = asyncio.get_running_loop().time() + limit
-        record = self.idempotency.get(key)
+        record = await call_store(self.idempotency, self.idempotency.get, key)
 
         while record is not None and record.status == "started" and asyncio.get_running_loop().time() < deadline:
             ctx.cancel.raise_if_cancelled()
             await asyncio.sleep(0.01)
-            record = self.idempotency.get(key)
+            record = await call_store(self.idempotency, self.idempotency.get, key)
 
         return record
 
@@ -630,7 +638,7 @@ class ToolExecutor:
         started: float,
     ) -> ToolExecution:
         """The action happened: record it in the store first (a crash after this replays it), then on the run."""
-        self.idempotency.complete(effect.idempotency_key, ToolResult.from_value(call.id, value).model_dump(mode="json"))
+        await call_store(self.idempotency, self.idempotency.complete, effect.idempotency_key, ToolResult.from_value(call.id, value).model_dump(mode="json"))
         ctx.record_side_effect(replace(effect, result=value))
 
         return await self._succeeded(ctx, call, policy, value, attempts, approval, started)
@@ -972,3 +980,22 @@ async def _gather(coroutines: Iterable[Any]) -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
 
         raise
+
+
+_warned_in_memory = False
+
+
+def _warn_in_memory(tool_name: str) -> None:
+    """Say once per process that side effects are remembered in memory only, so a crash can repeat them."""
+    global _warned_in_memory
+
+    if _warned_in_memory:
+        return
+
+    _warned_in_memory = True
+    logger.warning(
+        "Tool %r changes the world, and the record that it ran is kept in memory only: after a crash or restart, a "
+        "resumed run could do it again. Pass idempotency=SQLiteIdempotencyStore('runs.db') (from orqestra.stores) to "
+        "keep the record, or idempotency=InMemoryIdempotencyStore() to accept this and silence the warning.",
+        tool_name,
+    )

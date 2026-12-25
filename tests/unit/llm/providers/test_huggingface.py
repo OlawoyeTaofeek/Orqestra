@@ -10,9 +10,10 @@ import httpx2
 import pytest
 
 import orqestra as oq
+from orqestra.catalog import ModelListing
 from orqestra.core.context import FakeClock
 from orqestra.core.settings import Settings
-from orqestra.llm import HuggingFaceProvider, ModelListing
+from orqestra.providers import HuggingFaceProvider
 
 # Shaped like the example in Hugging Face's "Hub API" page (prices in USD per million tokens).
 LIST = {

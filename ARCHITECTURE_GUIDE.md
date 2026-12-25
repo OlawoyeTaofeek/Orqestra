@@ -42,7 +42,7 @@ Every statement here was checked against the code on that date. Three labels kee
 | Test code | about 20,600 lines, 1,408 test functions, about 2,950 test cases once parametrised |
 | Top-level public names (`oq.X`) | 49 |
 | Names in public modules (`oq.errors.X`, `oq.tools.X`, ...) | about 700 |
-| Error types | 137 |
+| Error types | 91 (was 129 before the pre-1.0 trim: aliases and errors for unbuilt features removed) |
 | Base dependencies | `httpx2`, `pydantic`, `pyyaml`, `rich`, `certifi`, `typing-extensions`, `truststore` (Windows and macOS) |
 | CI | lint, `mypy --strict`, export check, tests on Linux, macOS and Windows with Python 3.11 to 3.13, wheel build and install. All green on `f1aa92f`. |
 
@@ -151,12 +151,11 @@ answer you can give.
 - **Why.** So each layer can be understood, tested and replaced on its own. A provider fix can't break agents in a
   hidden way, and someone using only `LLM` doesn't load agent code.
 - **Where.** `ARCHITECTURE.md` rule 1. Interfaces are in [core/protocols.py](src/orqestra/core/protocols.py).
-- **Good.** It holds today (checked with grep). The code really does stack: `Agent` is built on `ToolLoop`, which is built on
+- **Good.** It holds, and CI enforces it: `scripts/check_layers.py` (run in the lint job, tested in
+  `tests/unit/core/test_layers.py`) fails on any import of a higher layer, any facade import (`import orqestra`) inside a
+  package, and any import of a planned package. The code really does stack: `Agent` is built on `ToolLoop`, which is built on
   `ToolExecutor` and `LLM`. Nothing is duplicated between layers.
 - **Cost.**
-  - **Nothing enforces it.** CI runs lint, types, the export check and tests, but no layer check. The rule holds
-    because it was followed, not because a tool stops a violation. Adding `import-linter` or a small
-    `scripts/check_layers.py` to CI would fix this in an hour.
   - Interfaces add indirection: a reader has to jump from a protocol to its implementations.
 - **If asked.** "Each layer depends only on the ones below it. You can use the model client without the agent code,
   and replace a store or provider without touching anything above it."
@@ -406,12 +405,16 @@ answer you can give.
   - **The store must be durable and shared for the guarantee to hold across crashes.** The default store is in
     memory. After a crash, an in-memory store remembers nothing, so the guarantee holds only if you pass
     `SQLiteIdempotencyStore` (one machine) or, later, a Redis or Postgres store (several machines: **Planned**).
-    The safe path is opt-in, a trap for users who skip the docs. Consider warning when a side-effecting tool runs
-    with an in-memory store inside a durable agent.
-  - **`IdempotencyStore` and `BudgetStore` are synchronous interfaces**, while everything else is async. SQLite calls
-    briefly block the event loop. That's tolerable locally, but a Redis or Postgres version written against a sync
-    interface will block the loop on every network round trip. **Decide this before writing those stores:** make
-    the interfaces async, or run them in a thread. It's a public interface, so changing it later is costly.
+    The safe path is opt-in. To soften that, the first side-effecting tool that runs on the *default* in-memory store
+    logs a warning (once per process) naming `SQLiteIdempotencyStore`. Passing `InMemoryIdempotencyStore()`
+    yourself accepts the risk and silences it.
+  - **`IdempotencyStore` and `BudgetStore` are synchronous, thread-safe interfaces; async code calls them in a
+    worker thread.** Decided before 0.1.0: the protocols stay sync, so `Budget` keeps plain properties
+    (`budget.cost_usd`) and sync code needs no event loop. Every async caller (`LLM`, `ToolExecutor`, paid tools, the
+    agent loop) goes through `RunContext.areserve`, `arecord_usage`, `acheck`, `BudgetHold.asettle` /
+    `arelease` and `call_store`. These run a store that does I/O in `asyncio.to_thread`, and call the in-memory
+    stores directly. A Redis or Postgres store therefore never blocks the loop; it must be thread-safe. Cost: one
+    thread hop per budget or idempotency operation on an I/O store.
   - The "claim lease" (default 300 seconds, `ToolExecutor(claim_lease=...)`) is a time window. While it lasts,
     another run's unfinished claim is refused. After it, the other run asks the `check` function, so a payment slower
     than the lease is checked rather than repeated, but only if a check exists. Review the value for slow providers.
@@ -524,11 +527,11 @@ answer you can give.
   - Exporting to OpenTelemetry means no lock-in.
   - A slow or failing exporter drops spans and counts them; it never slows the run.
 - **Cost.**
-  - **Full content is captured by default** (`capture="full"`): prompts, answers and tool arguments, which can include
-    customers' names, phone numbers and account details, stored **unencrypted** in a local SQLite file. That suits
-    a developer's laptop, but in production it is a data-protection risk (Nigeria's NDPA, Kenya's DPA). Consider
-    `"metadata"` as the production default, or a personal-data redaction pass. The full secrets and personal-data
-    audit is an unchecked item in `SCOPE.md`.
+  - Full content (prompts, answers, tool arguments) is kept by default only in development, with every sink on the
+    machine. In production, or with a remote OTLP backend, the default is `"metadata"`. When `capture="full"` is
+    chosen, content can include customers' names, phone numbers and account details, stored **unencrypted** in a
+    local SQLite file: a data-protection risk (Nigeria's NDPA, Kenya's DPA). A personal-data redaction pass is not
+    built; the full secrets and personal-data audit is an unchecked item in `SCOPE.md`.
   - SQLite is one machine. A team or production trace store is a hosted product (**Planned**).
   - OTLP presets are tested offline only; nothing has been sent to LangSmith, Arize or Phoenix yet (**Partly**).
   - The UI is one 1,144-line HTML file with inline JavaScript and no build step. That's fast to ship and easy to
@@ -564,10 +567,10 @@ answer you can give.
 - **Cost.**
   - About 700 public names is a large surface for a 0.1 library. Every one becomes a promise after the first
     release.
-  - Some public names describe features that don't exist: error types such as `ChunkingError`,
-    `VectorStoreError`, `RerankError` and `FlowError`, and protocols such as `VectorStore`, `Reranker` and
-    `ResponseCache` that nothing implements yet. Interfaces designed before anything uses them are usually wrong.
-    Consider hiding them until their feature exists.
+  - Error types and protocols for features that don't exist yet (`ChunkingError`, `FlowError`, `VectorStore`,
+    `Reranker` ...) were removed before 0.1.0; they come back with their feature. Using an old name raises an
+    `AttributeError` that says why. `oq.llm` exports only the client and its streams; everything else lives in
+    its public module.
 - **If asked.** "Fifty everyday names, everything else grouped by purpose, generated and checked in CI so docs and
   code can't drift."
 
@@ -624,24 +627,24 @@ answer you can give.
 
 ## 4. Weaknesses across the codebase
 
-These cut across the sections above. Fix the first four before going public.
+These cut across the sections above. The first four were fixed in the pre-0.1.0 hardening pass.
 
-1. **90 empty Python files are tracked in git.** Whole packages are placeholders: `rag/`, `memory/`, `flows/`,
-   `evaluation/`, `guardrails/`, `runtime/`, `gateway/`, `cloud/`, `finetuning/`, `browser/`, `computer/`,
-   `integrations/`, half of `ui/` and `cli/`, and four provider folders. Anyone reading the repo sees a structure
-   that promises much more than exists: empty modules look like progress without being progress. Delete them and add
-   each package when its feature is built.
-2. **Public names for unbuilt features** (3.20). Hide or remove them before 0.1.0; after the first release, removing
-   them needs a deprecation period.
-3. **Sync store interfaces** (3.13, 3.14). Decide async-or-thread before writing Redis and Postgres stores.
-4. **No automated layer check** (3.1). Cheap to add, and protects the most important structural rule.
+1. **Placeholder packages** (`rag/`, `memory/`, `flows/`, `evaluation/`, `guardrails/`, `runtime/`, `gateway/`,
+   `cloud/`, `finetuning/`, `browser/`, `computer/`, `integrations/`, parts of `ui/` and `cli/`, three provider
+   folders). *Fixed for 0.1.0:* importing one raises `ModuleNotBuiltError` (an `ImportError`) that names its
+   ROADMAP stage, and `tests/unit/core/test_planned_modules.py` fails if any module is silently empty. The empty
+   submodules inside them are still tracked.
+2. **Public names for unbuilt features** (3.20). *Fixed for 0.1.0:* removed (see 3.20).
+3. **Sync store interfaces** (3.13, 3.14). *Decided for 0.1.0:* sync and thread-safe, called off the event loop.
+4. **Layer check** (3.1). *Fixed:* `scripts/check_layers.py` runs in CI.
 5. **Very large files.** `core/errors.py` (2,826 lines), `core/events.py` (1,876), `core/types.py` (1,448),
    `core/settings.py` (1,286), `core/context.py` (1,194). They are coherent, but hard for a newcomer. Splitting each
    into a small package with the same public names would help contributors.
 6. **The safe path is opt-in.** Durable idempotency and budget stores must be passed explicitly. In-memory defaults
-   are right for trying things, wrong for production. Add a production checklist, or a warning when a durable agent
-   uses in-memory stores.
-7. **Personal data in traces by default** (3.18).
+   are right for trying things, wrong for production. The default idempotency store now warns once; a production
+   checklist is still missing.
+7. **Personal data in traces** (3.18). The default is now `"metadata"` outside development; no redaction pass for
+   personal data yet.
 8. **Bus factor of one, and code you didn't write by hand.** About 44,000 lines, mostly written in AI-assisted
    sessions, with one maintainer. The tests protect behaviour, but only understanding protects design. Section 7 is a
    plan for that.

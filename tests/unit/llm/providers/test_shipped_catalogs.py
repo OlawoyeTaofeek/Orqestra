@@ -7,7 +7,7 @@ from datetime import date
 
 import pytest
 
-from orqestra.llm import ModelCatalog, catalog_names, get_catalog
+from orqestra.catalog import ModelCatalog, catalog_names, get_catalog
 from orqestra.llm.providers.deepseek import config as deepseek
 from orqestra.llm.providers.fireworks import config as fireworks
 from orqestra.llm.providers.groq import config as groq
@@ -226,7 +226,8 @@ def test_chat_refuses_openai_models_that_are_not_chat_models() -> None:
 
     from orqestra.core.errors import CapabilityMismatchError
     from orqestra.core.settings import Settings
-    from orqestra.llm import LLM, FakeProvider
+    from orqestra.llm import LLM
+    from orqestra.testing import FakeProvider
 
     fake = FakeProvider(name="openai")
 

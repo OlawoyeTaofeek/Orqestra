@@ -98,7 +98,7 @@ async def run_with_retry(
         number = start_number + index
 
         if index > 0:
-            ctx.check()
+            await ctx.acheck()
 
         started = ctx.clock.monotonic()
         kind: AttemptKind = first_kind if index == 0 else "retry"

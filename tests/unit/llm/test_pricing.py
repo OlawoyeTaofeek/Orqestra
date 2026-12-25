@@ -6,17 +6,10 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from orqestra.catalog import Price, PriceTier, apply_cost, price_for, price_from_entry, require_price
 from orqestra.core.errors import ConfigurationError, PricingUnavailableError
 from orqestra.core.settings import ModelEntry
 from orqestra.core.usage import Usage
-from orqestra.llm import (
-    Price,
-    PriceTier,
-    apply_cost,
-    price_for,
-    price_from_entry,
-    require_price,
-)
 
 
 # ----------------------------------------------------------------------- cost

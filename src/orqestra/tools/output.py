@@ -107,16 +107,16 @@ async def paid(ctx: Any, cost_usd: float, *, label: str) -> AsyncIterator[Charge
     instead. Works with any tool context; with no run (a script calling the tool directly) nothing is reserved.
     """
     run = run_of(ctx)
-    hold = run.reserve_spend(cost_usd, label=label) if run is not None else None
+    hold = await run.areserve_spend(cost_usd, label=label) if run is not None else None
     charge = Charge(cost_usd)
 
     try:
         yield charge
     except BaseException:
         if hold is not None:
-            hold.release()
+            await hold.arelease()
 
         raise
 
     if run is not None:
-        run.record_spend(max(0.0, charge.cost_usd), hold=hold)
+        await run.arecord_spend(max(0.0, charge.cost_usd), hold=hold)

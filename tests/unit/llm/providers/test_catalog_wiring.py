@@ -11,6 +11,7 @@ from typing import Any, TypeVar
 import httpx2
 import pytest
 
+from orqestra.catalog import ModelCatalog, Price
 from orqestra.core.blocks import ImagePart, TextPart
 from orqestra.core.context import Budget, FakeClock, RunContext
 from orqestra.core.errors import (
@@ -23,20 +24,17 @@ from orqestra.core.messages import HumanMessage
 from orqestra.core.settings import DEFAULT_API_KEY_ENV, Settings
 from orqestra.core.types import ChatRequest, ModelCapabilities
 from orqestra.core.usage import Usage
-from orqestra.llm import (
-    LLM,
+from orqestra.llm import LLM
+from orqestra.providers import (
     BaseProvider,
-    FakeProvider,
     HuggingFaceProvider,
-    ModelCatalog,
     MoonshotProvider,
     OpenAIChatProvider,
     OpenAIStyleProvider,
-    Price,
-    Reply,
     get_provider_factory,
     provider_names,
 )
+from orqestra.testing import FakeProvider, Reply
 
 T = TypeVar("T")
 

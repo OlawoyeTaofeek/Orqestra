@@ -74,6 +74,8 @@ from .messages import ToolCall
 from .protocols import BudgetStore, Clock
 from .usage import Usage
 
+_R = TypeVar("_R")
+
 __all__ = [
     "Budget",
     "BudgetHold",
@@ -252,6 +254,21 @@ _COUNTERS = ("cost_usd", "input_tokens", "output_tokens", "total_tokens", "llm_c
 UnpricedPolicy = Literal["block", "allow"]
 
 
+def _does_io(budgets: list[Budget]) -> bool:
+    """Whether any of these budgets keeps its counters somewhere that needs I/O (SQLite, a database)."""
+    from .stores import InMemoryBudgetStore
+
+    return any(not isinstance(budget.store, InMemoryBudgetStore) for budget in budgets)
+
+
+async def _off_loop(io: bool, fn: Callable[..., _R], /, *args: Any, **kwargs: Any) -> _R:
+    """Run a budget operation from async code: in a worker thread when its store does I/O, so the event loop never blocks."""
+    if not io:
+        return fn(*args, **kwargs)
+
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+
 class BudgetHold:
     """Money and tokens reserved for one model call, on a budget and every parent above it.
 
@@ -294,6 +311,14 @@ class BudgetHold:
         for budget, hold in self._holds:
             if hold is not None:
                 budget.store.commit(budget.name, {}, hold=hold)
+
+    async def asettle(self, usage: Usage) -> None:
+        """``settle`` from async code: a store that does I/O is called off the event loop."""
+        await _off_loop(_does_io([budget for budget, _ in self._holds]), self.settle, usage)
+
+    async def arelease(self) -> None:
+        """``release`` from async code: a store that does I/O is called off the event loop."""
+        await _off_loop(_does_io([budget for budget, _ in self._holds]), self.release)
 
     def __repr__(self) -> str:
         state = "done" if self._done else "held"
@@ -979,6 +1004,16 @@ class RunContext:
         if self.budget is not None:
             self.budget.check()
 
+    async def acheck(self) -> None:
+        """``check`` from async code: a budget store that does I/O is read off the event loop."""
+        self.cancel.raise_if_cancelled()
+
+        if self.expired:
+            raise AgentTimeoutError(timeout=self.timeout)
+
+        if self.budget is not None:
+            await _off_loop(self._budget_io(), self.budget.check)
+
     # --------------------------------------------------------------- usage
     @property
     def usage(self) -> Usage:
@@ -1044,6 +1079,49 @@ class RunContext:
 
         return self.budget.reserve(cost_usd=cost_usd, input_tokens=input_tokens, output_tokens=output_tokens, label=label)
 
+    def _budget_io(self) -> bool:
+        return self.budget is not None and _does_io(self.budget.chain())
+
+    async def areserve(self, *, cost_usd: float | None, input_tokens: int, output_tokens: int, label: str = "") -> BudgetHold | None:
+        """``reserve`` from async code: a budget store that does I/O is called off the event loop."""
+        return await _off_loop(self._budget_io(), self.reserve, cost_usd=cost_usd, input_tokens=input_tokens, output_tokens=output_tokens, label=label)
+
+    async def areserve_spend(self, cost_usd: float, *, label: str = "") -> BudgetHold | None:
+        """``reserve_spend`` from async code: a budget store that does I/O is called off the event loop."""
+        return await _off_loop(self._budget_io(), self.reserve_spend, cost_usd, label=label)
+
+    async def arecord_spend(self, cost_usd: float, *, hold: BudgetHold | None = None) -> None:
+        """``record_spend`` from async code: a budget store that does I/O is called off the event loop."""
+        await _off_loop(self._budget_io(), self.record_spend, cost_usd, hold=hold)
+
+    async def arecord_usage(self, usage: Usage, *, hold: BudgetHold | None = None) -> Usage:
+        """``record_usage`` from async code: the store is written off the event loop, the warning emitted on it."""
+        with self._shared.lock:
+            self._shared.usage = self._shared.usage + usage
+            total = self._shared.usage
+
+        budget = self.budget
+
+        def write() -> BudgetWarning | None:  # the store work, in one hop off the loop
+            if hold is not None:
+                hold.settle(usage)
+            elif budget is not None:
+                budget.record_usage(usage)
+
+            return budget.consume_warning() if budget is not None else None
+
+        warning = await _off_loop(self._budget_io() or (hold is not None and _does_io([b for b, _ in hold._holds])), write)
+
+        if warning is not None:
+            self.emit(warning)  # events are emitted on the loop, never from the worker thread
+
+        return total
+
+    async def acount_tool_call(self) -> None:
+        """Count one tool call on the run's budget from async code (``BudgetExceededError`` when ``max_tool_calls`` is used up)."""
+        if self.budget is not None:
+            await _off_loop(self._budget_io(), self.budget.record_tool_call)
+
     # --------------------------------------------------------- side effects
     @property
     def side_effects(self) -> tuple[SideEffect, ...]:
@@ -1063,7 +1141,7 @@ class RunContext:
 
     # --------------------------------------------------------------- tools
     def tool_context(
-        self, call: ToolCall, *, attempt: int = 1, occurrence: int = 0, key: str | None = None
+        self, call: ToolCall, *, attempt: int = 1, occurrence: int = 0, key: str | None = None, counted: bool = False
     ) -> ToolCallContext:
         """The context a tool receives for ``call``.
 
@@ -1071,11 +1149,12 @@ class RunContext:
         ``occurrence`` only, so it is identical on every retry and after a
         crash-resume. ``occurrence`` distinguishes identical parallel calls.
         ``key`` replaces it (a tool's own business key, such as ``refund:ORD-1``).
+        ``counted=True`` means the caller already counted the call (``await acount_tool_call()``).
 
         Raises:
             BudgetExceededError: The budget's ``max_tool_calls`` is used up.
         """
-        if self.budget is not None:
+        if self.budget is not None and not counted:
             self.budget.record_tool_call()
 
         if key is None:

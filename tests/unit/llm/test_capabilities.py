@@ -11,11 +11,7 @@ from typing import Any
 
 import pytest
 
-from orqestra.core.blocks import ImagePart, TextPart
-from orqestra.core.errors import ConfigurationError
-from orqestra.core.messages import HumanMessage
-from orqestra.core.types import ChatRequest, ModelCapabilities
-from orqestra.llm import (
+from orqestra.catalog import (
     ModelCatalog,
     ModelInfo,
     Price,
@@ -26,6 +22,10 @@ from orqestra.llm import (
     register_catalog,
     unregister_catalog,
 )
+from orqestra.core.blocks import ImagePart, TextPart
+from orqestra.core.errors import ConfigurationError
+from orqestra.core.messages import HumanMessage
+from orqestra.core.types import ChatRequest, ModelCapabilities
 
 
 def data(models: dict[str, Any] | None = None, **top: Any) -> dict[str, Any]:

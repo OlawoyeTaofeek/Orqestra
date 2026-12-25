@@ -636,7 +636,7 @@ class _Run:
 
         if saved.usage.cost_usd:
             with contextlib.suppress(Exception):  # counts against the run's budget; over it, the next call refuses
-                self.ctx.record_usage(saved.usage)
+                await self.ctx.arecord_usage(saved.usage)
 
         return active, list(saved.messages)
 

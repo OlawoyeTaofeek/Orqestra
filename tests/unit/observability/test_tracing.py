@@ -186,7 +186,7 @@ def test_otlp_payload_carries_the_tree_and_both_attribute_vocabularies() -> None
     transport, seen = capture([200] * 20)
     exporter = OTLPExporter("http://collector.local/v1/traces", transport=transport)
 
-    with trace(llm, exporter):
+    with trace(llm, exporter, capture="full"):  # a remote backend gets content only when asked for
         team(llm).run("Population of Lagos?")
 
     spans = [span for request in seen for span in json.loads(request.content)["resourceSpans"][0]["scopeSpans"][0]["spans"]]

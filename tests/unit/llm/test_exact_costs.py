@@ -21,10 +21,10 @@ from orqestra.core.events import UsageEvent
 from orqestra.core.messages import HumanMessage
 from orqestra.core.types import ChatRequest
 from orqestra.core.usage import Usage
-from orqestra.llm import OpenRouterProvider, XAIProvider
 from orqestra.llm.capabilities import ModelCatalog
 from orqestra.llm.litellm_prices import price_of
 from orqestra.llm.pricing import Price, apply_cost
+from orqestra.providers import OpenRouterProvider, XAIProvider
 from orqestra.testing import FakeProvider, Reply
 
 M = 1_000_000

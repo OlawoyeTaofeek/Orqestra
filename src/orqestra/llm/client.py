@@ -80,7 +80,7 @@ from orqestra.core.settings import (
 from orqestra.core.typed_output import is_structured_type
 from orqestra.core.types import Attempt, ChatRequest, ChatResponse, RoutingDecision
 from orqestra.core.usage import Usage
-from orqestra.llm.budgeting import requested_service_tier, reserve_call
+from orqestra.llm.budgeting import areserve_call, requested_service_tier
 from orqestra.llm.capabilities import ModelInfo, get_catalog
 from orqestra.llm.model import as_entries
 from orqestra.llm.price_sources import PriceLookup, shared_price
@@ -464,7 +464,7 @@ class LLM:
             if early is not None:
                 return await self._finish(ctx, target, request, early, model_cls, 0.0, record=False, routing=decision)
 
-            request, hold = reserve_call(ctx, target, request)
+            request, hold = await areserve_call(ctx, target, request)
 
             try:
                 try:
@@ -506,7 +506,7 @@ class LLM:
                 return await self._finish(ctx, target, request, response, model_cls, began, routing=decision, hold=hold)
             finally:
                 if hold is not None:
-                    hold.release()  # does nothing once settled with the real usage
+                    await hold.arelease()  # does nothing once settled with the real usage
 
         raise RuntimeError("The model chain was empty.")  # pragma: no cover - the router never returns an empty chain
 
@@ -551,7 +551,7 @@ class LLM:
         """Validate, capability-check, run ``llm.before`` hooks and announce the call."""
         request.check()
         target.capabilities.check(request, provider=target.provider_name, model=target.model)
-        ctx.check()
+        await ctx.acheck()
 
         if self.hooks is not None:
             outcome = await self.hooks.llm_before(request, ctx)
@@ -600,7 +600,7 @@ class LLM:
             ]
             response = response.evolve(attempts=attempts, latency_ms=latency, request_id=request.request_id)
             response = response.evolve(usage=_priced_usage(response, request, target))
-            ctx.record_usage(response.usage, hold=hold)
+            await ctx.arecord_usage(response.usage, hold=hold)
 
         if routing is not None:
             response = response.evolve(routing=routing)
@@ -733,7 +733,7 @@ class LLM:
 
                 return
 
-            request, hold = reserve_call(ctx, target, request)
+            request, hold = await areserve_call(ctx, target, request)
 
             try:
                 try:
@@ -776,7 +776,11 @@ class LLM:
                         yield event
 
                     async for event in rest:
-                        ctx.check()
+                        # this call's budget is already held: per chunk only cancellation and the deadline matter
+                        ctx.cancel.raise_if_cancelled()
+
+                        if ctx.expired:
+                            ctx.check()
                         accumulator.add(event)
 
                         if live:
@@ -812,7 +816,7 @@ class LLM:
                 return
             finally:
                 if hold is not None:
-                    hold.release()  # does nothing once settled with the real usage
+                    await hold.arelease()  # does nothing once settled with the real usage
 
     # ============================================================ live prices
     async def arefresh_prices(self) -> dict[str, int | Exception]:

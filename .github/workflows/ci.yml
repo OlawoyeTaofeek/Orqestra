@@ -30,6 +30,8 @@ jobs:
         run: uv run mypy --strict src/orqestra examples
       - name: Public API files are up to date
         run: uv run python scripts/sync_exports.py --check
+      - name: Layers (each package imports only the layers below it)
+        run: uv run python scripts/check_layers.py
 
   tests:
     name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})

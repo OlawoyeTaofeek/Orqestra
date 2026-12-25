@@ -283,7 +283,7 @@ Every error is an `oq.OrqestraError` with a message that says what happened and 
 | `ModelNotFoundError` | the model name is wrong, or your account cannot use it |
 | `ModelDeprecatedError` | the provider retired the model; the message names the replacement when the provider gives one |
 | `RateLimitError` | too many requests; Orqestra already waited and retried |
-| `ContextLengthExceededError` | the conversation is too long for this model |
+| `ContextWindowExceededError` | the conversation is too long for this model |
 | `BudgetExceededError` | a spending limit you set would be exceeded; nothing was sent |
 | `PricingUnavailableError` | a cost limit is set and this model's price is unknown |
 
@@ -856,8 +856,12 @@ tracer = oq.observability.trace(llm, SQLiteTraceStore("traces.db"), project="sup
 ```
 
 Every run becomes a tree of spans: the agent, each model call, each tool call, and nested specialists. Keys are masked
-before anything is stored, and export runs in the background, so a slow exporter never slows a run. Use
-`capture="metadata"` to keep timings, tokens and costs without the prompts.
+before anything is stored, and export runs in the background, so a slow exporter never slows a run.
+
+Prompts and replies are kept only in development. With `environment` unset or `"development"`, `"dev"`, `"local"` or
+`"test"`, and every sink on this machine, traces keep full content. Otherwise, for example `environment="production"`
+or an OTLP backend on another host, they keep timings, tokens, costs and names, but no prompts. Pass
+`capture="full"` or `capture="metadata"` to choose yourself.
 
 **Read them from the command line, or open them in your browser:**
 

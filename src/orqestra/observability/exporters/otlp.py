@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import time
+from urllib.parse import urlsplit
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -89,6 +90,13 @@ class OTLPExporter:
             verify=system_trust() if verify is None else verify,
             transport=transport,
         )
+
+    @property
+    def sends_off_machine(self) -> bool:
+        """Whether spans leave this computer (any host but localhost): tracers then keep no content unless asked."""
+        host = (urlsplit(self.endpoint).hostname or "").lower()
+
+        return host not in {"localhost", "127.0.0.1", "::1"}
 
     def __repr__(self) -> str:  # headers hold keys: never shown
         return f"OTLPExporter({self.endpoint!r}, service_name={self.service_name!r})"

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from orqestra.core.errors import StructuredOutputError
 from orqestra.core.types import ResponseFormat
-from orqestra.llm import parse_structured
+from orqestra.llm.structured import parse_structured
 
 
 class Address(BaseModel):

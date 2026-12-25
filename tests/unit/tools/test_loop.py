@@ -11,7 +11,7 @@ import pytest
 from pydantic import BaseModel
 
 import orqestra as oq
-from orqestra.llm import Reply
+from orqestra.testing import Reply
 
 
 @oq.tool

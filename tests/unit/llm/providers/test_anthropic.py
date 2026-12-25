@@ -13,6 +13,7 @@ from typing import Any
 import httpx2
 import pytest
 
+from orqestra.catalog import ModelCatalog, get_catalog
 from orqestra.core.blocks import (
     CacheControl,
     DocumentPart,
@@ -49,9 +50,11 @@ from orqestra.core.messages import (
 )
 from orqestra.core.settings import Settings
 from orqestra.core.types import ChatRequest
-from orqestra.llm import LLM, AnthropicProvider, Model, ModelCatalog, Retry, get_catalog
+from orqestra.llm import LLM, Model
 from orqestra.llm.providers.anthropic import config
 from orqestra.llm.providers.anthropic.translate import build_request, safe_id
+from orqestra.providers import AnthropicProvider
+from orqestra.routing import Retry
 
 Handler = Callable[[httpx2.Request], httpx2.Response]
 
@@ -1121,7 +1124,7 @@ def test_images_and_pdfs_are_allowed_audio_is_not() -> None:
 
 
 def test_registered_as_anthropic() -> None:
-    from orqestra.llm import get_provider_factory
+    from orqestra.providers import get_provider_factory
 
     assert get_provider_factory("anthropic") is AnthropicProvider
 

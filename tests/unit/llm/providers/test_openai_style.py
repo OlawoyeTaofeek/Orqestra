@@ -39,13 +39,7 @@ from orqestra.core.messages import (
     ToolMessage,
 )
 from orqestra.core.types import ChatRequest, ToolSpec
-from orqestra.llm import (
-    GroqProvider,
-    OllamaProvider,
-    OpenAIChatProvider,
-    OpenAIStyleProvider,
-    TogetherProvider,
-)
+from orqestra.providers import GroqProvider, OllamaProvider, OpenAIChatProvider, OpenAIStyleProvider, TogetherProvider
 
 T = TypeVar("T")
 Handler = Callable[[httpx2.Request], httpx2.Response]

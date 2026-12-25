@@ -157,7 +157,8 @@ def test_a_file_from_the_earlier_version_is_upgraded_in_place(tmp_path: Path) ->
 def test_a_fallback_is_two_model_spans_with_the_failure_and_the_routing_reason(tmp_path: Path) -> None:
     from orqestra.core.errors import AuthenticationError
     from orqestra.core.events import EventBus
-    from orqestra.llm import Model, Retry
+    from orqestra.llm import Model
+    from orqestra.routing import Retry
 
     fakes = {"a": FakeProvider([AuthenticationError("invalid x-api-key")], name="a"), "b": FakeProvider(["from b"], name="b")}
     llm = oq.LLM(models=[Model("a:one", id="first"), Model("b:two", id="second")], settings=oq.Settings(), providers=fakes,

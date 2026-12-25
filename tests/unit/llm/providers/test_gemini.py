@@ -13,6 +13,7 @@ from typing import Any
 import httpx2
 import pytest
 
+from orqestra.catalog import ModelCatalog, get_catalog, price_for
 from orqestra.core.blocks import ImagePart, ReasoningPart, TextPart, ToolCall
 from orqestra.core.context import FakeClock
 from orqestra.core.errors import (
@@ -35,17 +36,11 @@ from orqestra.core.events import (
 from orqestra.core.messages import AIMessage, ToolMessage, assistant, system, user
 from orqestra.core.settings import Settings
 from orqestra.core.types import ChatRequest, ResponseFormat
-from orqestra.llm import (
-    LLM,
-    GeminiProvider,
-    Model,
-    ModelCatalog,
-    Retry,
-    get_catalog,
-    price_for,
-)
+from orqestra.llm import LLM, Model
 from orqestra.llm.providers.gemini import config
 from orqestra.llm.providers.gemini.translate import build_request
+from orqestra.providers import GeminiProvider
+from orqestra.routing import Retry
 
 Handler = Callable[[httpx2.Request], httpx2.Response]
 
@@ -226,7 +221,7 @@ def test_models_prefix_is_accepted() -> None:
 
 
 def test_google_is_an_alias_of_gemini() -> None:
-    from orqestra.llm import get_provider_factory
+    from orqestra.providers import get_provider_factory
 
     assert get_provider_factory("google") is GeminiProvider
 

@@ -18,7 +18,7 @@ from orqestra.core.errors import (
     UnknownProviderError,
     UnsupportedFeatureError,
 )
-from orqestra.llm import GroqProvider, HuggingFaceHub, TogetherProvider
+from orqestra.providers import GroqProvider, HuggingFaceHub, TogetherProvider
 
 PNG_HEAD = b"\x89PNG\r\n\x1a\n"
 

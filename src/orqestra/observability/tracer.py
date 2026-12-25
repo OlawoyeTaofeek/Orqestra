@@ -31,8 +31,11 @@ class Tracer:
         sinks: Span exporters (``SQLiteTraceStore``, ``OTLPExporter``, your own ``SpanExporter``).
         redact_keys: Attribute names always masked; credential-shaped strings are masked as well.
         max_chars: The longest string kept in an attribute.
-        capture: ``"full"`` (default) also keeps each model call's messages, offered tools and reply in full (redacted
-            and capped at ``max_content_chars`` each); ``"metadata"`` keeps no prompts, replies or tool payloads.
+        capture: ``"full"`` also keeps each model call's messages, offered tools and reply in full (redacted and capped
+            at ``max_content_chars`` each); ``"metadata"`` keeps no prompts, replies or tool payloads. Left out, it is
+            ``"full"`` only in development (no ``environment``, or ``"development"``, ``"dev"``, ``"local"``,
+            ``"test"``) with every sink on this machine; otherwise ``"metadata"``, so customer content is not kept in
+            production or sent to an OTLP backend unless you ask for it with ``capture="full"``.
         project: Groups traces (a project in the trace UI). From your application, never from the model.
         environment: ``"development"``, ``"production"``... shown and filterable.
         tags: Labels put on every span.
@@ -47,7 +50,7 @@ class Tracer:
         *,
         redact_keys: Sequence[str] = DEFAULT_KEYS,
         max_chars: int = 2_000,
-        capture: CaptureMode = "full",
+        capture: CaptureMode | None = None,
         max_content_chars: int = 20_000,
         project: str | None = None,
         environment: str | None = None,
@@ -55,6 +58,7 @@ class Tracer:
         description: str | None = None,
     ) -> None:
         self.sinks = list(sinks)
+        capture = default_capture(environment, self.sinks) if capture is None else capture
         self.capture: CaptureMode = capture
         self.wants_content = capture == "full"
         self.labels = {
@@ -139,7 +143,7 @@ def trace(
     target: Any,
     *sinks: SpanExporter,
     settings: Settings | None = None,
-    capture: CaptureMode = "full",
+    capture: CaptureMode | None = None,
     project: str | None = None,
     environment: str | None = None,
     tags: Sequence[str] = (),
@@ -161,6 +165,17 @@ def trace(
     )
 
     return tracer.attach(target)
+
+
+DEVELOPMENT = frozenset({"development", "dev", "local", "test", "testing"})
+
+
+def default_capture(environment: str | None, sinks: Sequence[SpanExporter]) -> CaptureMode:
+    """What a tracer keeps when ``capture`` is not given: content only in development, and only on this machine."""
+    local = environment is None or environment.strip().lower() in DEVELOPMENT
+    leaves = any(getattr(sink, "sends_off_machine", False) for sink in sinks)
+
+    return "full" if local and not leaves else "metadata"
 
 
 def _from_settings(config: TelemetrySettings) -> list[SpanExporter]:
