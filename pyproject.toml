@@ -27,7 +27,7 @@ dependencies = [
     "httpx2>=2.18.2",
     "pydantic>=2.6",
     "pyyaml>=6.0",
-    "rich>=15.0.0",
+    "rich>=13.0",  # 13+ has everything the CLI and UI use; a higher floor broke installs next to Apache Airflow (rich<14)
     # HTTPS that works behind an antivirus or a company network (see llm/providers/_base/tls.py)
     "truststore>=0.10; sys_platform == 'win32' or sys_platform == 'darwin'",
     "typing-extensions>=4.7",
