@@ -7,7 +7,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -18,7 +18,7 @@ from orqestra.core.errors import (
     UnknownProviderError,
     UnsupportedFeatureError,
 )
-from orqestra.llm import GroqProvider, HuggingFaceHub, TogetherProvider
+from orqestra.providers import GroqProvider, HuggingFaceHub, TogetherProvider
 
 PNG_HEAD = b"\x89PNG\r\n\x1a\n"
 
@@ -165,15 +165,15 @@ def test_a_provider_without_the_kind_refuses_before_needing_a_key(monkeypatch: p
 
 
 def test_openai_style_providers_that_serve_embeddings_use_the_standard_endpoint() -> None:
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
         rows = [{"index": 1, "embedding": [0.2, 0.2]}, {"index": 0, "embedding": [0.1, 0.1]}]  # out of order on purpose
 
-        return httpx.Response(200, json={"data": rows, "model": "m", "usage": {"prompt_tokens": 10}})
+        return httpx2.Response(200, json={"data": rows, "model": "m", "usage": {"prompt_tokens": 10}})
 
-    provider = TogetherProvider(api_key="k", transport=httpx.MockTransport(handler))
+    provider = TogetherProvider(api_key="k", transport=httpx2.MockTransport(handler))
     response = asyncio.run(provider.embed(oq.types.EmbeddingRequest(input=["a", "b"], model="m", dimensions=2)))
 
     assert response.embeddings == [[0.1, 0.1], [0.2, 0.2]] and response.usage.input_tokens == 10

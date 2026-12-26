@@ -19,7 +19,10 @@ from orqestra.core.errors import (
 from orqestra.core.events import EventBus
 from orqestra.core.settings import LLMSettings, ModelEntry, Settings
 from orqestra.core.types import ModelCapabilities
-from orqestra.llm import LLM, FakeProvider, Fallback, Model, Retry, Routing, as_entries
+from orqestra.llm import LLM, Model
+from orqestra.routing import Fallback, Retry, Routing
+from orqestra.settings import as_entries
+from orqestra.testing import FakeProvider
 
 
 class Person(BaseModel):

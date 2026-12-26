@@ -9,7 +9,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -199,8 +199,8 @@ def test_tool_loop_streams_recover_too() -> None:
 
 
 def test_anthropic_overload_after_its_ping_is_retried() -> None:
-    def sse(*events: dict[str, Any]) -> httpx.Response:
-        return httpx.Response(200, text="".join(f"data: {json.dumps(event)}\n\n" for event in events))
+    def sse(*events: dict[str, Any]) -> httpx2.Response:
+        return httpx2.Response(200, text="".join(f"data: {json.dumps(event)}\n\n" for event in events))
 
     start = {"type": "message_start", "message": {"id": "m", "model": "claude", "usage": {"input_tokens": 3}}}
     overloaded = sse(start, {"type": "ping"}, {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}})
@@ -214,7 +214,7 @@ def test_anthropic_overload_after_its_ping_is_retried() -> None:
         {"type": "message_stop"},
     )
     replies = [overloaded, answer]
-    provider = oq.providers.get_provider_factory("anthropic")(api_key="k", transport=httpx.MockTransport(lambda _: replies.pop(0)))
+    provider = oq.providers.get_provider_factory("anthropic")(api_key="k", transport=httpx2.MockTransport(lambda _: replies.pop(0)))
     llm = oq.LLM(
         "anthropic:claude", settings=oq.Settings(), providers={"anthropic": provider},
         retry=oq.Retry(max_attempts=2), clock=oq.testing.FakeClock(),

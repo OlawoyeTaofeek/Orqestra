@@ -18,7 +18,9 @@ from orqestra.core.errors import (
     RetryExhaustedError,
 )
 from orqestra.core.settings import Settings
-from orqestra.llm import LLM, FakeProvider, Retry, run_with_retry
+from orqestra.llm import LLM
+from orqestra.routing import Retry, run_with_retry
+from orqestra.testing import FakeProvider
 
 T = TypeVar("T")
 

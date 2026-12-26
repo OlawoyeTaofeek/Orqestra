@@ -11,3 +11,24 @@ build/
 *.db
 *.db-wal
 *.db-shm
+
+# Editors and local tools
+.idea/
+.vscode/
+_avast_/
+
+# Private working notes and prototypes (kept locally, not published)
+TOOLKIT_USAGE*.md
+TRACING_USAGE.md
+TRACING_REFERENCE.md
+HARNESS_USAGE.md
+PROXY_USAGE.md
+CHAINS_USAGE.md
+FRAMEWORK_INTEGRATIONS.md
+CLOUD_ARCHITECTURE.md
+HARDENING.md
+orqestra-trace-ui.html
+scaffold_orqestra.py
+file_creation.py
+ui-web/
+pyrightconfig.json

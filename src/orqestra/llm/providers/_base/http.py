@@ -1,7 +1,7 @@
 # src/orqestra/llm/providers/_base/http.py
 """HTTP transport shared by provider adapters.
 
-Wraps ``httpx`` with the three things every adapter needs: one client per event
+Wraps ``httpx2`` with the three things every adapter needs: one client per event
 loop (so sync and async calls can share a provider), JSON and server-sent-event
 requests, and translation of every failure into an Orqestra error with
 ``retryable`` / ``fallback_eligible`` already set.
@@ -14,7 +14,7 @@ import json
 from collections.abc import AsyncIterator, Mapping
 from typing import Any, cast
 
-import httpx
+import httpx2
 
 from orqestra.core.errors import (
     InvalidResponseError,
@@ -95,14 +95,14 @@ def _secrets_in(headers: Mapping[str, str]) -> tuple[str, ...]:
 
 
 class HttpTransport:
-    """An ``httpx`` wrapper bound to one base URL, with a client per running event loop.
+    """An ``httpx2`` wrapper bound to one base URL, with a client per running event loop.
 
     Args:
         base_url: Root of the API, for example ``https://api.groq.com/openai/v1``.
         headers: Sent with every request (authorization goes here).
         timeout: Default seconds for a request; a call may pass its own.
         provider: Name used in error messages.
-        transport: An ``httpx`` transport to use instead of the network (tests).
+        transport: An ``httpx2`` transport to use instead of the network (tests).
     """
 
     def __init__(
@@ -112,7 +112,7 @@ class HttpTransport:
         headers: Mapping[str, str] | None = None,
         timeout: float = 60.0,
         provider: str = "",
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.headers = dict(headers or {})
@@ -120,15 +120,15 @@ class HttpTransport:
         self.provider = provider
         self._transport = transport
         self._secrets = _secrets_in(self.headers)
-        self._clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
+        self._clients: dict[asyncio.AbstractEventLoop, httpx2.AsyncClient] = {}
 
     # --------------------------------------------------------------- client
-    def _client(self) -> httpx.AsyncClient:
+    def _client(self) -> httpx2.AsyncClient:
         loop = asyncio.get_running_loop()
         client = self._clients.get(loop)
 
         if client is None or client.is_closed:
-            client = httpx.AsyncClient(transport=self._transport, timeout=self.timeout, verify=system_trust())
+            client = httpx2.AsyncClient(transport=self._transport, timeout=self.timeout, verify=system_trust())
             self._clients[loop] = client
 
         return client
@@ -165,7 +165,7 @@ class HttpTransport:
 
         return cleaned if holder is body else {**body, "response": cleaned}
 
-    def _wrap(self, exc: httpx.HTTPError, model: str) -> OrqestraError:
+    def _wrap(self, exc: httpx2.HTTPError, model: str) -> OrqestraError:
         return error_from_exception(exc, provider=self.provider, model=model)
 
     # ------------------------------------------------------------- requests
@@ -187,7 +187,7 @@ class HttpTransport:
             response = await self._client().post(
                 self._url(path), json=payload, headers=self._headers(headers), timeout=timeout or self.timeout
             )
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise self._wrap(exc, model) from exc
 
         if response.status_code >= 400:
@@ -233,7 +233,7 @@ class HttpTransport:
             response = await self._client().get(
                 self._url(path), headers=self._headers(headers), timeout=timeout or self.timeout
             )
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise self._wrap(exc, model) from exc
 
         if response.status_code >= 400:
@@ -266,7 +266,7 @@ class HttpTransport:
         """GET and return the decoded JSON, an object or a list (some services list models as a bare array)."""
         try:
             response = await self._client().get(self._url(path), headers=self._headers(None), timeout=timeout or self.timeout)
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise self._wrap(exc, model) from exc
 
         if response.status_code >= 400:
@@ -344,7 +344,7 @@ class HttpTransport:
 
                     if isinstance(parsed, dict):
                         yield self._clean_error(parsed)
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise self._wrap(exc, model) from exc
 
     async def aclose(self) -> None:

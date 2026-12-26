@@ -10,7 +10,7 @@ those files, checks them strictly and answers three questions about a ``(provide
 * ``price(model)``: its ``Price`` (see ``pricing.py``).
 * ``reasoning_efforts(model)``: the thinking levels it accepts, where they differ per model.
 
->>> from orqestra.llm import get_catalog
+>>> from orqestra.catalog import get_catalog
 >>> catalog = get_catalog("openai")
 >>> catalog.capabilities("gpt-6-luna").vision
 True

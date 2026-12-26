@@ -10,19 +10,22 @@
       "name": "GPT-OSS 120B",
       "context_window": 131072,
       "max_output_tokens": 65536,
-      "pricing": {"input": 0.15, "output": 0.6}
+      "pricing": {"input": 0.33, "output": 0.71},
+      "notes": "Price corrected 2026-12-19 from https://console.groq.com/docs/models."
     },
     "openai/gpt-oss-20b": {
       "name": "GPT-OSS 20B",
       "context_window": 131072,
       "max_output_tokens": 65536,
-      "pricing": {"input": 0.075, "output": 0.3}
+      "pricing": {"input": 0.17, "output": 0.36},
+      "notes": "Price corrected 2026-12-19 from https://console.groq.com/docs/models."
     },
     "openai/gpt-oss-safeguard-20b": {
       "name": "GPT-OSS Safeguard 20B (preview)",
       "context_window": 131072,
       "max_output_tokens": 65536,
-      "pricing": {"input": 0.075, "output": 0.3}
+      "pricing": {"input": 0.17, "output": 0.36},
+      "notes": "Price corrected 2026-12-19 from https://console.groq.com/docs/models."
     },
     "qwen/qwen3.8-27b": {
       "name": "Qwen3.8 27B (preview)",

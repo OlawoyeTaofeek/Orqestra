@@ -6,17 +6,10 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from orqestra.catalog import Price, PriceTier, apply_cost, price_for, price_from_entry, require_price
 from orqestra.core.errors import ConfigurationError, PricingUnavailableError
 from orqestra.core.settings import ModelEntry
 from orqestra.core.usage import Usage
-from orqestra.llm import (
-    Price,
-    PriceTier,
-    apply_cost,
-    price_for,
-    price_from_entry,
-    require_price,
-)
 
 
 # ----------------------------------------------------------------------- cost
@@ -138,10 +131,11 @@ def test_a_cost_the_provider_reported_is_kept() -> None:
     assert apply_cost(reported, price, overwrite=True).cost_usd == pytest.approx(0.0012)
 
 
-def test_nothing_to_price_leaves_the_usage_alone() -> None:
+def test_nothing_to_price_leaves_no_cost_and_says_why() -> None:
     usage = Usage(input_tokens=5)
 
-    assert apply_cost(usage, None) is usage
+    unpriced = apply_cost(usage, None)
+    assert unpriced.cost_usd is None and unpriced.price_note == "no price is known for this model"
     assert apply_cost(Usage(), Price(input=1, output=1)).cost_usd is None
     assert apply_cost(Usage(input_tokens=300_000), Price(input=1, output=1, valid_up_to_input_tokens=100)).cost_usd is None
 
@@ -173,10 +167,26 @@ def test_an_entry_without_rates_keeps_the_catalog_price() -> None:
 
 
 # ---------------------------------------------------------------------- lookup
-def test_price_for_reads_the_shipped_catalogs() -> None:
-    price = price_for("groq", "openai/gpt-oss-120b")
+def test_price_for_follows_the_same_order_as_calls() -> None:
+    from orqestra.llm.litellm_prices import LiteLLMPrices
+    from orqestra.llm.price_sources import set_price_sources
 
-    assert price is not None and (price.input, price.output) == (0.15, 0.6)
+    price = price_for("groq", "openai/gpt-oss-120b")  # LiteLLM and models.json agree on it (checked 2026-12-19)
+    only_litellm = LiteLLMPrices.shipped().catalog("mistral")
+    assert only_litellm is not None
+    mistral_model = only_litellm.ids()[0]  # models.json lists no Mistral model
+
+    assert price is not None and (price.input, price.output) == (0.33, 0.71)
+    assert price_for("qwen", "qwen-flash") is not None  # only in models.json: still priced
+    assert price_for("mistral", mistral_model) is not None  # only in LiteLLM
+
+    set_price_sources("catalog")
+
+    try:
+        assert price_for("mistral", mistral_model) is None
+    finally:
+        set_price_sources()
+
     assert price_for("groq", "no-such-model") is None
     assert price_for("no-such-provider", "x") is None
 

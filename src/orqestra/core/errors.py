@@ -34,13 +34,10 @@ Hierarchy::
     │   ├── MissingCredentialsError
     │   ├── ConfigFileError
     │   ├── SecretInConfigError            (plaintext secret in a config file)
-    │   ├── ExpressionError                (invalid {{ }} expression)
     │   ├── ToolDefinitionError            (a @tool is defined incorrectly)
     │   ├── PricingUnavailableError        (no price data: cost routing/tracking impossible)
     │   └── ConfigResolutionError          (also a ValueError)
-    │       ├── InvalidModelReferenceError
-    │       ├── ConfigurationReferenceError
-    │       └── ConfigurationReferenceCycleError
+    │       └── InvalidModelReferenceError
     ├── ProviderError                      (anything involving an upstream service)
     │   ├── AuthenticationError            (401)
     │   │   ├── CredentialsExpiredError
@@ -70,16 +67,9 @@ Hierarchy::
     │   │   └── ServiceUnavailableError    (503/529 overloaded, retryable)
     │   ├── ModelLoadingError              (retryable)
     │   ├── InvalidResponseError           (malformed provider reply)
-    │   ├── OutputTruncatedError           (stopped at max output tokens)
-    │   ├── StreamError                    (retryable)
-    │   │   └── StreamInterruptedError
-    │   │       └── StreamTimeoutError
-    │   ├── EmbeddingError
-    │   ├── RerankError
-    │   └── VectorStoreError
-    │       ├── CollectionNotFoundError
-    │       ├── DimensionMismatchError
-    │       └── VectorStoreConnectionError (retryable)
+    │   └── StreamError                    (retryable)
+    │       └── StreamInterruptedError
+    │           └── StreamTimeoutError
     ├── StructuredOutputError
     ├── GuardrailViolationError
     ├── HookError                          (a hook crashed, timed out or returned something invalid)
@@ -89,17 +79,14 @@ Hierarchy::
     │   ├── ToolExecutionError
     │   ├── ToolTimeoutError               (retryable)
     │   ├── ToolPermissionDeniedError
-    │   ├── ToolOutcomeUnknownError        (side-effecting tool, result never recorded; never re-run)
+    │   ├── ToolOutcomeUnknownError        (side-effecting tool may or may not have acted; never re-run blindly)
     │   └── ToolFatalError                 (stops the whole run; never fed back to the model)
     ├── AgentError
     │   ├── MaxIterationsExceededError
     │   ├── LoopDetectedError              (the model keeps repeating the same tool call)
-    │   ├── AgentNotFoundError
-    │   └── AgentTimeoutError
-    ├── FlowError
-    │   ├── FlowValidationError            (build time: cycle, missing dependency)
-    │   ├── FlowStepError                  (a step failed)
-    │   └── CompensationError              (a rollback step failed: needs manual attention)
+    │   ├── AgentTimeoutError
+    │   └── HandoffError                   (too many handoffs, or the same agent entered too often)
+    ├── CompensationError                  (undoing a run's side effects failed: needs manual attention)
     ├── RunError                           (durable runs, journal, resume)
     │   ├── RunNotFoundError
     │   ├── RunStateError                  (e.g. resuming a completed run)
@@ -107,7 +94,8 @@ Hierarchy::
     │       ├── ApprovalNotFoundError
     │       └── ApprovalExpiredError
     ├── StorageError                       (journal, memory and trace stores)
-    │   └── StorageConnectionError         (retryable)
+    │   ├── StorageConnectionError         (retryable)
+    │   └── SessionConflictError           (a conversation changed since it was read)
     ├── SerializationError
     │   └── SchemaVersionError             (record written by a newer SDK)
     ├── ExporterError                      (tracing/telemetry export; retryable, never breaks the app)
@@ -115,48 +103,15 @@ Hierarchy::
     ├── RetryExhaustedError                (every retry attempt failed)
     ├── FallbackExhaustedError             (every fallback model failed)
     ├── RoutingError                       (no provider could be selected)
-    ├── CircuitBreakerOpenError            (retryable after a delay)
     ├── OperationCancelledError
-    ├── IngestionError
-    │   ├── ParsingError
-    │   │   └── EncryptedDocumentError
-    │   ├── UnsupportedFileTypeError
-    │   ├── DocumentTooLargeError
-    │   ├── EmptyDocumentError
-    │   ├── ChunkingError
-    │   ├── ExtractionError
-    │   └── ClassificationError
-    ├── IndexingError
-    ├── RetrievalError
     └── MCPError
         ├── MCPConnectionError             (retryable)
         ├── MCPTimeoutError                (retryable)
         ├── MCPProtocolError
-        ├── MCPAuthenticationError
-        └── MCPServerNotFoundError
+        └── MCPAuthenticationError
 
-Aliases (same class, alternative name, so ``except`` works with either)::
-
-    ContextLengthExceededError = ContextWindowExceededError
-    ContentFilterError         = ContentPolicyViolationError
-    ServerError                = ProviderServerError
-    ProviderAPIError           = ProviderError
-    RequestTooLargeError       = PayloadTooLargeError
-    OverloadedError            = ServiceUnavailableError
-
-    # Names from the OpenAI / Anthropic / Together / Groq Python SDKs, so code
-    # written against them keeps working:
-    BadRequestError            = InvalidRequestError
-    InternalServerError        = ProviderServerError
-    APIConnectionError         = ProviderConnectionError
-    APITimeoutError            = ProviderTimeoutError
-    APIStatusError             = ProviderError
-    APIError                   = ProviderError
-
-    # Names used by Orqestra's own tool and agent API:
-    Denied                     = ToolPermissionDeniedError
-    Fatal                      = ToolFatalError
-    MaxStepsError              = MaxIterationsExceededError
+Old names (``APIError``, ``BadRequestError``, ``Denied``...) were removed before 1.0: one name per error.
+Using one raises an ``AttributeError`` that names the error to use instead.
 
 Writing an adapter
 ------------------
@@ -182,7 +137,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, ClassVar, Literal, TypedDict, Unpack
+from typing import Any, ClassVar, Literal, NoReturn, TypedDict, Unpack
 
 __all__ = [
     "OrqestraError",
@@ -190,8 +145,7 @@ __all__ = [
     "ConfigurationError", "ProviderNotInstalledError", "UnknownProviderError",
     "ProviderAlreadyRegisteredError", "EnvironmentVariableMissingError",
     "MissingCredentialsError", "ConfigFileError", "ConfigResolutionError",
-    "InvalidModelReferenceError", "ConfigurationReferenceError",
-    "ConfigurationReferenceCycleError", "SecretInConfigError", "ExpressionError",
+    "InvalidModelReferenceError", "SecretInConfigError",
     "ToolDefinitionError", "PricingUnavailableError",
     # providers
     "ProviderError", "AuthenticationError", "CredentialsExpiredError", "PermissionDeniedError",
@@ -202,32 +156,20 @@ __all__ = [
     "UnprocessableEntityError", "ContextWindowExceededError", "PayloadTooLargeError",
     "ContentPolicyViolationError", "RateLimitError", "QuotaExceededError",
     "ProviderTimeoutError", "ProviderConnectionError", "ProviderServerError", "ServiceUnavailableError",
-    "ModelLoadingError", "InvalidResponseError", "OutputTruncatedError", "StreamError",
-    "StreamInterruptedError", "StreamTimeoutError", "EmbeddingError", "RerankError",
-    "VectorStoreError", "CollectionNotFoundError", "DimensionMismatchError", "VectorStoreConnectionError",
-    # aliases
-    "ContextLengthExceededError", "ContentFilterError", "ServerError", "ProviderAPIError",
-    "RequestTooLargeError", "OverloadedError",
-    "BadRequestError", "InternalServerError", "APIConnectionError", "APITimeoutError",
-    "APIStatusError", "APIError",
-    "Denied", "Fatal", "MaxStepsError",
+    "ModelLoadingError", "InvalidResponseError", "StreamError",
+    "StreamInterruptedError", "StreamTimeoutError",
     # others
     "StructuredOutputError", "GuardrailViolationError", "HookError",
     "ToolError", "ToolNotFoundError", "ToolArgumentsError", "ToolExecutionError",
     "ToolTimeoutError", "ToolPermissionDeniedError", "ToolOutcomeUnknownError", "ToolFatalError",
-    "AgentError", "MaxIterationsExceededError", "LoopDetectedError", "AgentNotFoundError", "AgentTimeoutError",
-    "BudgetExceededError", "RetryExhaustedError", "FallbackExhaustedError", "RoutingError",
-    "CircuitBreakerOpenError", "OperationCancelledError",
-    "FlowError", "FlowValidationError", "FlowStepError", "CompensationError",
+    "AgentError", "MaxIterationsExceededError", "LoopDetectedError", "AgentTimeoutError", "HandoffError", "FeatureNotBuiltError", "ModuleNotBuiltError",
+    "BudgetExceededError", "RetryExhaustedError", "FallbackExhaustedError", "RoutingError", "OperationCancelledError", "CompensationError",
     "RunError", "RunNotFoundError", "RunStateError", "ApprovalError",
-    "ApprovalNotFoundError", "ApprovalExpiredError",
-    "StorageError", "StorageConnectionError", "SerializationError", "SchemaVersionError",
+    "ApprovalNotFoundError", "ApprovalExpiredError", "ApprovalDeferred",
+    "StorageError", "StorageConnectionError", "SessionConflictError", "SerializationError", "SchemaVersionError",
     "ExporterError",
-    "IngestionError", "ParsingError", "EncryptedDocumentError", "UnsupportedFileTypeError",
-    "DocumentTooLargeError", "EmptyDocumentError", "ChunkingError", "ExtractionError",
-    "ClassificationError", "IndexingError", "RetrievalError",
     "MCPError", "MCPConnectionError", "MCPTimeoutError", "MCPProtocolError",
-    "MCPAuthenticationError", "MCPServerNotFoundError",
+    "MCPAuthenticationError",
     # helpers
     "error_from_exception", "error_from_response", "error_from_status", "is_retryable",
     "is_fallback_eligible",
@@ -516,38 +458,6 @@ class InvalidModelReferenceError(ConfigResolutionError):
         return {**super().to_dict(), "reference": self.reference}
 
 
-class ConfigurationReferenceError(ConfigResolutionError):
-    """A configuration reference points at something that does not exist."""
-
-    code = "configuration_reference_unresolved"
-    default_message = "A configuration reference could not be resolved."
-
-    def __init__(self, message: str | None = None, *, reference: str = "", path: str = "") -> None:
-        self.reference = reference
-        self.path = path
-        super().__init__(message)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "reference": self.reference, "path": self.path}
-
-
-class ConfigurationReferenceCycleError(ConfigResolutionError):
-    """Configuration references form a cycle (``a -> b -> a``)."""
-
-    code = "configuration_reference_cycle"
-    default_message = "Configuration references form a cycle."
-
-    def __init__(self, message: str | None = None, *, cycle: Sequence[str] = ()) -> None:
-        self.cycle = list(cycle)
-        text = message or (
-            f"Configuration references form a cycle: {' -> '.join(self.cycle)}." if self.cycle else None
-        )
-        super().__init__(text)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "cycle": self.cycle}
-
-
 class SecretInConfigError(ConfigurationError):
     """A secret was written in plain text in a configuration file.
 
@@ -581,37 +491,6 @@ class SecretInConfigError(ConfigurationError):
 
     def to_dict(self) -> dict[str, Any]:
         return {**super().to_dict(), "field": self.field, "path": self.path, "line": self.line}
-
-
-class ExpressionError(ConfigurationError):
-    """A ``{{ ... }}`` expression in a config or flow definition is invalid or not
-    allowed (Orqestra evaluates a restricted language, never ``eval``).
-
-    `expression` is the offending text, `reason` says what is wrong, and `column`
-    points at it when known.
-    """
-
-    code = "expression_invalid"
-    default_message = "An expression in the configuration is invalid."
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        expression: str = "",
-        reason: str = "",
-        column: int | None = None,
-    ) -> None:
-        self.expression = expression
-        self.reason = reason
-        self.column = column
-        text = message
-        if text is None and expression:
-            text = f"Invalid expression {expression!r}" + (f": {reason}." if reason else ".")
-        super().__init__(text)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "expression": self.expression, "reason": self.reason, "column": self.column}
 
 
 class ToolDefinitionError(ConfigurationError):
@@ -1139,31 +1018,6 @@ class InvalidResponseError(ProviderError):
     fallback_eligible = True  # evidence this provider is unhealthy; another may answer
 
 
-class OutputTruncatedError(ProviderError):
-    """The model stopped because it hit the output token limit before finishing
-    (finish reason ``length`` / ``max_tokens``), and the caller needed a complete
-    answer (for example JSON for structured output). Not retryable as-is: raise
-    ``max_tokens`` or shorten the task. `partial_text` holds what was produced."""
-
-    code = "output_truncated"
-    default_message = "The model stopped at its output token limit before finishing."
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        partial_text: str = "",
-        max_tokens: int | None = None,
-        **kwargs: Unpack[_ProviderKwargs],
-    ) -> None:
-        super().__init__(message, **kwargs)
-        self.partial_text = partial_text
-        self.max_tokens = max_tokens
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "max_tokens": self.max_tokens}
-
-
 class StreamError(ProviderError):
     """A streaming response failed to start or continue.
 
@@ -1222,82 +1076,6 @@ class StreamTimeoutError(StreamInterruptedError):
 # =============================================================================
 
 
-class EmbeddingError(ProviderError):
-    """An embedding provider failed to embed the input."""
-
-    code = "embedding_error"
-    default_message = "Embedding failed."
-
-
-class RerankError(ProviderError):
-    """A reranking provider failed to rerank the candidates."""
-
-    code = "rerank_error"
-    default_message = "Reranking failed."
-
-
-class VectorStoreError(ProviderError):
-    """A vector database operation failed (connect, upsert, query, delete)."""
-
-    code = "vector_store_error"
-    default_message = "Vector store operation failed."
-
-
-class CollectionNotFoundError(VectorStoreError):
-    """The collection / index / namespace doesn't exist."""
-
-    code = "collection_not_found"
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        collection: str = "",
-        **kwargs: Unpack[_ProviderKwargs],
-    ) -> None:
-        self.collection = collection
-        super().__init__(message or f"Collection '{collection}' was not found.", **kwargs)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "collection": self.collection}
-
-
-class DimensionMismatchError(VectorStoreError):
-    """Vector length doesn't match the collection's dimension: the classic result
-    of switching embedding models without re-indexing."""
-
-    code = "dimension_mismatch"
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        expected: int | None = None,
-        actual: int | None = None,
-        **kwargs: Unpack[_ProviderKwargs],
-    ) -> None:
-        self.expected = expected
-        self.actual = actual
-        super().__init__(
-            message
-            or f"Vector dimension mismatch: collection expects {expected}, got {actual}. "
-            "Did the embedding model change? Re-index with the new model.",
-            **kwargs,
-        )
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "expected": self.expected, "actual": self.actual}
-
-
-class VectorStoreConnectionError(VectorStoreError):
-    """Couldn't reach the vector database (network, DNS, the server is down).
-    Retryable."""
-
-    code = "vector_store_connection_failed"
-    default_message = "Could not connect to the vector store."
-    retryable = True
-
-
 # =============================================================================
 # Structured output and guardrails
 # =============================================================================
@@ -1307,16 +1085,18 @@ class StructuredOutputError(OrqestraError):
     """The model's output didn't parse or validate against the requested schema.
 
     `text` is the raw output and `raw_error` the validation error, so callers can
-    log them or re-prompt the model with the failure.
+    log them or re-prompt the model with the failure. `response` is the model's
+    whole response when there was one (its usage is already counted).
     """
 
     code = "structured_output_invalid"
     default_message = "The model output did not match the requested schema."
 
-    def __init__(self, message: str | None = None, *, text: str = "", raw_error: Any = None) -> None:
+    def __init__(self, message: str | None = None, *, text: str = "", raw_error: Any = None, response: Any = None) -> None:
         super().__init__(message)
         self.text = text
         self.raw_error = raw_error
+        self.response = response
 
 
 class GuardrailViolationError(OrqestraError):
@@ -1475,14 +1255,19 @@ class ToolFatalError(ToolError):
 
 
 class ToolOutcomeUnknownError(ToolError):
-    """A tool with side effects started, but its outcome was never recorded.
+    """A tool with side effects may or may not have acted, and Orqestra cannot tell which.
 
-    This happens when a process crashes or a call times out between "the payment
-    request was sent" and "the result was saved". The tool may or may not have
-    run, so Orqestra **never re-runs it automatically**: a blind retry could
-    charge a customer twice. Resolve it with the tool's ``reconcile`` hook (for
-    example, look the payment up by its idempotency key) or by a human decision.
-    Not retryable, and, like `ToolFatalError`, never fed back to the model.
+    This happens when a call times out, a connection drops after the request was
+    sent, the server answers 5xx, the tool's own code crashes, or the process dies
+    between "the payment request was sent" and "the result was saved". A blind
+    retry could charge a customer twice, so Orqestra **never re-runs it
+    automatically**. The tool's ``check`` function (``@oq.tool(check=...)``) is
+    asked first; this error means there was none, or it could not tell either.
+
+    Resolve it by looking the action up with `idempotency_key`, then record the
+    answer in the executor's idempotency store: ``store.complete(key, result)`` if
+    it happened, ``store.release(key)`` if it did not. Not retryable and, like
+    `ToolFatalError`, never shown to the model.
     """
     code = "tool_outcome_unknown"
     default_message = (
@@ -1497,20 +1282,29 @@ class ToolOutcomeUnknownError(ToolError):
         tool_name: str = "",
         tool_call_id: str = "",
         run_id: str = "",
+        idempotency_key: str = "",
         raw_error: Any = None,
     ) -> None:
         self.tool_call_id = tool_call_id
         self.run_id = run_id
+        self.idempotency_key = idempotency_key
         text = message
         if text is None and tool_name:
             text = (
-                f"The outcome of tool '{tool_name}' is unknown: it started but no result was recorded. "
-                "It will not be re-run automatically; reconcile it or decide manually."
+                f"The outcome of tool '{tool_name}' is unknown: it may or may not have acted. "
+                "It will not be re-run automatically; look it up"
+                + (f" with idempotency key {idempotency_key}" if idempotency_key else "")
+                + " and record the answer."
             )
         super().__init__(text, tool_name=tool_name, raw_error=raw_error)
 
     def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "tool_call_id": self.tool_call_id, "run_id": self.run_id}
+        return {
+            **super().to_dict(),
+            "tool_call_id": self.tool_call_id,
+            "run_id": self.run_id,
+            "idempotency_key": self.idempotency_key,
+        }
 
 
 # =============================================================================
@@ -1554,22 +1348,6 @@ class LoopDetectedError(AgentError):
         return {**super().to_dict(), "tool_names": self.tool_names, "repeats": self.repeats}
 
 
-class AgentNotFoundError(AgentError):
-    """No agent is defined under that name."""
-    code = "agent_not_found"
-
-    def __init__(self, message: str | None = None, *, name: str = "", available: Sequence[str] = ()) -> None:
-        self.name = name
-        self.available = sorted(available)
-        text = f"No agent named '{name}' is defined."
-        if self.available:
-            text += f" Defined: {', '.join(self.available)}."
-        super().__init__(message or text)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "name": self.name, "available": self.available}
-
-
 class AgentTimeoutError(AgentError):
     """The agent run exceeded its overall time limit. `timeout` is the limit in
     seconds."""
@@ -1584,6 +1362,52 @@ class AgentTimeoutError(AgentError):
     def to_dict(self) -> dict[str, Any]:
         return {**super().to_dict(), "timeout": self.timeout}
 
+
+class HandoffError(AgentError):
+    """A run of agents handing work to each other was stopped: more handoffs than ``max_handoffs``, or one agent
+    entered more often than ``max_visits`` (A to B to A to B ...). ``path`` lists the agents in the order they ran."""
+    code = "handoff_error"
+
+    def __init__(self, message: str | None = None, *, path: Sequence[str] = (), limit: str = "") -> None:
+        self.path = list(path)
+        self.limit = limit
+        super().__init__(message or f"The agents handed work to each other too often ({' -> '.join(self.path)}).")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "path": self.path, "limit": self.limit}
+
+
+class FeatureNotBuiltError(ConfigurationError):
+    """An argument was given for a feature that is planned but not built yet. It is refused, never silently ignored.
+    ``feature`` names the argument and ``stage`` the roadmap stage that builds it."""
+    code = "feature_not_built"
+
+    def __init__(self, message: str | None = None, *, feature: str = "", stage: str = "") -> None:
+        self.feature = feature
+        self.stage = stage
+        super().__init__(message or f"'{feature}' is not built yet (planned for {stage}). Remove it for now.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "feature": self.feature, "stage": self.stage}
+
+
+
+class ModuleNotBuiltError(FeatureNotBuiltError, ImportError):
+    """A planned module was imported. Its folder exists so the design is visible, but nothing in it works yet.
+
+    It is also an ``ImportError``, so ``try: import orqestra.rag`` / ``except ImportError`` behaves as for any optional
+    module. ``feature`` is the module and ``stage`` the roadmap stage that builds it."""
+    code = "module_not_built"
+
+
+def raise_not_built(module: str, what: str, stage: str) -> NoReturn:
+    """Raise ``ModuleNotBuiltError`` for the placeholder ``module`` (called at the top of each planned module)."""
+    raise ModuleNotBuiltError(
+        f"'{module}' ({what}) is planned, not built yet: {stage} of ROADMAP.md "
+        "(https://github.com/OlawoyeTaofeek/Orqestra/blob/main/ROADMAP.md). Nothing here works yet.",
+        feature=module,
+        stage=stage,
+    )
 
 class BudgetExceededError(OrqestraError):
     """A spending or token budget *you* configured was exceeded (distinct from the
@@ -1681,30 +1505,6 @@ class RoutingError(OrqestraError):
         return {**super().to_dict(), "strategy": self.strategy}
 
 
-class CircuitBreakerOpenError(OrqestraError):
-    """The circuit breaker for a provider is open after repeated failures, so the
-    call was refused without being sent. Retryable once the breaker closes; honour
-    `retry_after` (seconds)."""
-    code = "circuit_breaker_open"
-    default_message = "The circuit breaker is open: calls to this provider are temporarily paused."
-    retryable = True
-    fallback_eligible = True  # skip this provider and try the next
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        provider: str = "",
-        retry_after: float | None = None,
-    ) -> None:
-        self.provider = provider
-        self.retry_after = retry_after
-        super().__init__(message)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "provider": self.provider, "retry_after": self.retry_after}
-
-
 class OperationCancelledError(OrqestraError):
     """The operation was cancelled by the caller (a stopped stream, an aborted
     agent run, a closed connection). Not an error in the work itself: don't retry.
@@ -1720,77 +1520,8 @@ class OperationCancelledError(OrqestraError):
 # =============================================================================
 
 
-class FlowError(OrqestraError):
-    """Base for failures in a flow (a deterministic graph of steps). `flow` names
-    the flow and `step` the step involved, when known."""
-    code = "flow_error"
-    default_message = "The flow failed."
-
-    def __init__(self, message: str | None = None, *, flow: str = "", step: str = "", raw_error: Any = None) -> None:
-        super().__init__(message)
-        self.flow = flow
-        self.step = step
-        self.raw_error = raw_error
-        if isinstance(raw_error, BaseException) and self.__cause__ is None:
-            self.__cause__ = raw_error
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "flow": self.flow, "step": self.step}
-
-
-class FlowValidationError(FlowError):
-    """The flow definition is invalid, found when it is *built*, before anything
-    runs: a dependency cycle, a step that depends on a missing step, an
-    unreachable step. `problems` lists every one found, not just the first."""
-    code = "flow_invalid"
-    default_message = "The flow definition is invalid."
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        flow: str = "",
-        problems: Sequence[str] = (),
-        raw_error: Any = None,
-    ) -> None:
-        self.problems = list(problems)
-        text = message
-        if text is None and self.problems:
-            text = "The flow definition is invalid: " + "; ".join(self.problems) + "."
-        super().__init__(text, flow=flow, raw_error=raw_error)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "problems": self.problems}
-
-
-class FlowStepError(FlowError):
-    """A step failed and its failure policy was to stop the flow. The step's own
-    exception is `raw_error` (and ``__cause__``); `attempts` is how many times it
-    was tried."""
-    code = "flow_step_failed"
-    default_message = "A flow step failed."
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        flow: str = "",
-        step: str = "",
-        attempts: int | None = None,
-        raw_error: Any = None,
-    ) -> None:
-        self.attempts = attempts
-        text = message
-        if text is None and step:
-            text = f"Step '{step}'" + (f" of flow '{flow}'" if flow else "") + " failed."
-        super().__init__(text, flow=flow, step=step, raw_error=raw_error)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "attempts": self.attempts}
-
-
-class CompensationError(FlowError):
-    """A rollback (compensation) step failed while undoing a failed flow.
+class CompensationError(OrqestraError):
+    """A rollback (compensation) step failed while undoing a failed run.
 
     This is the dangerous case: some effects were undone and some were not, for
     example a charge that was refunded but a pickup that was not cancelled.
@@ -1816,10 +1547,15 @@ class CompensationError(FlowError):
             text = f"Rollback failed at step '{step}'."
             if self.pending:
                 text += f" Not yet rolled back: {', '.join(self.pending)}. These need manual attention."
-        super().__init__(text, flow=flow, step=step, raw_error=raw_error)
+        super().__init__(text)
+        self.flow = flow
+        self.step = step
+        self.raw_error = raw_error
+        if isinstance(raw_error, BaseException) and self.__cause__ is None:
+            self.__cause__ = raw_error
 
     def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "completed": self.completed, "pending": self.pending}
+        return {**super().to_dict(), "flow": self.flow, "step": self.step, "completed": self.completed, "pending": self.pending}
 
 
 # =============================================================================
@@ -1906,6 +1642,14 @@ class ApprovalNotFoundError(ApprovalError):
         )
 
 
+class ApprovalDeferred(ApprovalError):
+    """Raised by an approval handler to say "not now": the run pauses, is saved, and continues with
+    ``agent.resume(run_id, approvals=...)`` once someone decides. Needs an agent with a ``checkpointer``."""
+
+    code = "approval_deferred"
+    default_message = "The approval was deferred: the run pauses until someone decides."
+
+
 class ApprovalExpiredError(ApprovalError):
     """The approval request timed out before anyone decided and was auto-rejected.
     `expired_at` is an ISO-8601 timestamp when known. Start a new run (or ask the
@@ -1968,6 +1712,43 @@ class StorageConnectionError(StorageError):
     code = "storage_connection_failed"
     default_message = "Could not connect to the storage backend."
     retryable = True
+
+
+class SessionConflictError(StorageError):
+    """A conversation was changed by someone else after it was read.
+
+    Two requests on one session (a customer who sends two WhatsApp messages at
+    once) must not both append to the version they read, or one reply is lost or
+    the history is interleaved. The store refuses the second write instead: read
+    the session again and retry the turn. `expected` is the version the writer
+    read and `actual` the version the store holds.
+    """
+    code = "session_conflict"
+    default_message = "The session changed since it was read. Load it again and retry."
+    retryable = True
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        session_id: str = "",
+        expected: int | None = None,
+        actual: int | None = None,
+        backend: str = "",
+    ) -> None:
+        self.session_id = session_id
+        self.expected = expected
+        self.actual = actual
+        text = message
+        if text is None and session_id:
+            text = (
+                f"Session '{session_id}' changed since it was read (read version {expected}, now {actual}). "
+                "Load it again and retry."
+            )
+        super().__init__(text, backend=backend, operation="append")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "session_id": self.session_id, "expected": self.expected, "actual": self.actual}
 
 
 class SerializationError(OrqestraError):
@@ -2043,139 +1824,6 @@ class ExporterError(OrqestraError):
 # =============================================================================
 
 
-class IngestionError(OrqestraError):
-    """Loading, parsing or chunking a document failed. `source` is the file or URL.
-
-    Subclasses narrow the stage that failed. Each has its own ``message_template``
-    used when no message is given and a `source` is known."""
-    code = "ingestion_failed"
-    default_message = "Failed to ingest the document."
-    message_template: ClassVar[str] = "Failed to ingest '{source}'."
-
-    def __init__(self, message: str | None = None, *, source: str = "", raw_error: Any = None) -> None:
-        self.source = source
-        self.raw_error = raw_error
-        text = message or (self.message_template.format(source=source) if source else self.default_message)
-        super().__init__(text)
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "source": self.source}
-
-
-class ParsingError(IngestionError):
-    """A document could not be parsed (corrupt PDF, malformed HTML, OCR failure)."""
-    code = "parsing_failed"
-    default_message = "Failed to parse the document."
-    message_template = "Failed to parse '{source}'."
-
-
-class EncryptedDocumentError(ParsingError):
-    """The document is password-protected or encrypted and no usable password was
-    given. Not retryable: supply the password or an unprotected copy."""
-    code = "document_encrypted"
-    default_message = "The document is encrypted or password-protected."
-    message_template = "'{source}' is encrypted or password-protected."
-
-
-class UnsupportedFileTypeError(IngestionError):
-    """The file type is not supported by any available parser. `supported` lists
-    the types that are."""
-    code = "unsupported_file_type"
-    default_message = "This file type is not supported."
-    message_template = "File type of '{source}' is not supported."
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        source: str = "",
-        media_type: str = "",
-        supported: Sequence[str] = (),
-        raw_error: Any = None,
-    ) -> None:
-        self.media_type = media_type
-        self.supported = sorted(supported)
-        super().__init__(message, source=source, raw_error=raw_error)
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "media_type": self.media_type, "supported": self.supported}
-
-
-class DocumentTooLargeError(IngestionError):
-    """The document exceeds the configured size or page limit. `size_bytes` is its
-    size and `max_bytes` the limit (either may be unknown)."""
-    code = "document_too_large"
-    default_message = "The document is too large to ingest."
-    message_template = "'{source}' is too large to ingest."
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        source: str = "",
-        size_bytes: int | None = None,
-        max_bytes: int | None = None,
-        raw_error: Any = None,
-    ) -> None:
-        self.size_bytes = size_bytes
-        self.max_bytes = max_bytes
-        super().__init__(message, source=source, raw_error=raw_error)
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "size_bytes": self.size_bytes, "max_bytes": self.max_bytes}
-
-
-class EmptyDocumentError(IngestionError):
-    """No text could be extracted: a blank file, or a scan with no OCR available."""
-    code = "document_empty"
-    default_message = "No text could be extracted from the document."
-    message_template = "No text could be extracted from '{source}'."
-
-
-class ChunkingError(IngestionError):
-    """Splitting a document into chunks failed (an invalid size or overlap setting,
-    or a splitter that produced no chunks)."""
-    code = "chunking_failed"
-    default_message = "Failed to split the document into chunks."
-    message_template = "Failed to split '{source}' into chunks."
-
-
-class ExtractionError(IngestionError):
-    """Extracting structured fields from a document failed (tables, forms, entities)."""
-    code = "extraction_failed"
-    default_message = "Failed to extract data from the document."
-    message_template = "Failed to extract data from '{source}'."
-
-
-class ClassificationError(IngestionError):
-    """Classifying a document failed (no matching category, or the classifier errored)."""
-    code = "classification_failed"
-    default_message = "Failed to classify the document."
-    message_template = "Failed to classify '{source}'."
-
-
-class IndexingError(OrqestraError):
-    """Building or updating a search index failed. `index` names it."""
-    code = "indexing_failed"
-    default_message = "Failed to build or update the index."
-    def __init__(self, message: str | None = None, *, index: str = "", raw_error: Any = None) -> None:
-        self.index = index
-        self.raw_error = raw_error
-        super().__init__(message or (f"Failed to build or update index '{index}'." if index else None))
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "index": self.index}
-
-
-class RetrievalError(OrqestraError):
-    """Retrieving context (a vector, keyword or hybrid search) failed. `index`
-    names the index. The query text is deliberately not stored on the error."""
-    code = "retrieval_failed"
-    default_message = "Failed to retrieve context."
-    def __init__(self, message: str | None = None, *, index: str = "", raw_error: Any = None) -> None:
-        self.index = index
-        self.raw_error = raw_error
-        super().__init__(message or (f"Failed to retrieve context from index '{index}'." if index else None))
-    def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "index": self.index}
-
-
 # =============================================================================
 # MCP
 # =============================================================================
@@ -2218,34 +1866,6 @@ class MCPAuthenticationError(MCPError):
     code = "mcp_authentication_failed"
     default_message = "The MCP server rejected the credentials."
 
-
-class MCPServerNotFoundError(MCPError):
-    """No MCP server is configured under that name."""
-    code = "mcp_server_not_found"
-    def __init__(self, message: str | None = None, *, server: str = "", raw_error: Any = None) -> None:
-        super().__init__(message or f"No MCP server named '{server}' is configured.", server=server, raw_error=raw_error)
-
-# =============================================================================
-# Aliases: alternative names for the same classes
-# =============================================================================
-
-ContextLengthExceededError = ContextWindowExceededError
-ContentFilterError = ContentPolicyViolationError
-ServerError = ProviderServerError
-ProviderAPIError = ProviderError
-RequestTooLargeError = PayloadTooLargeError
-OverloadedError = ServiceUnavailableError
-# Names used by the OpenAI / Anthropic / Together / Groq Python SDKs.
-BadRequestError = InvalidRequestError
-InternalServerError = ProviderServerError
-APIConnectionError = ProviderConnectionError
-APITimeoutError = ProviderTimeoutError
-APIStatusError = ProviderError
-APIError = ProviderError
-# Names used by Orqestra's own tool and agent API.
-Denied = ToolPermissionDeniedError
-Fatal = ToolFatalError
-MaxStepsError = MaxIterationsExceededError
 
 # =============================================================================
 # Mapping provider failures to errors (for adapters)
@@ -2734,3 +2354,71 @@ def retry_after_from_headers(headers: Mapping[str, str] | None) -> float | None:
         except (TypeError, ValueError):
             pass
     return parse_retry_after(lowered.get("retry-after"))
+
+
+# =============================================================================
+# Names removed before 1.0
+# =============================================================================
+
+_RENAMED: dict[str, str] = {
+    "ContextLengthExceededError": "ContextWindowExceededError",
+    "ContentFilterError": "ContentPolicyViolationError",
+    "ServerError": "ProviderServerError",
+    "ProviderAPIError": "ProviderError",
+    "RequestTooLargeError": "PayloadTooLargeError",
+    "OverloadedError": "ServiceUnavailableError",
+    "BadRequestError": "InvalidRequestError",
+    "InternalServerError": "ProviderServerError",
+    "APIConnectionError": "ProviderConnectionError",
+    "APITimeoutError": "ProviderTimeoutError",
+    "APIStatusError": "ProviderError",
+    "APIError": "ProviderError",
+    "Denied": "ToolPermissionDeniedError",
+    "Fatal": "ToolFatalError",
+    "MaxStepsError": "MaxIterationsExceededError",
+}
+
+_REMOVED = frozenset({
+    "VectorStoreError",
+    "CollectionNotFoundError",
+    "DimensionMismatchError",
+    "VectorStoreConnectionError",
+    "AgentNotFoundError",
+    "ChunkingError",
+    "CircuitBreakerOpenError",
+    "ClassificationError",
+    "ConfigurationReferenceCycleError",
+    "ConfigurationReferenceError",
+    "DocumentTooLargeError",
+    "EmbeddingError",
+    "EmptyDocumentError",
+    "EncryptedDocumentError",
+    "ExpressionError",
+    "ExtractionError",
+    "FlowError",
+    "FlowStepError",
+    "FlowValidationError",
+    "IndexingError",
+    "IngestionError",
+    "MCPServerNotFoundError",
+    "OutputTruncatedError",
+    "ParsingError",
+    "RerankError",
+    "RetrievalError",
+    "UnsupportedFileTypeError",
+})
+
+
+def missing_error(module: str, name: str) -> AttributeError:
+    """The error for an old error name: what to use now, or that it belonged to a feature not built yet."""
+    if name in _RENAMED:
+        return AttributeError(f"{module}.{name} was removed before 1.0 (one name per error): use {module}.{_RENAMED[name]}.")
+
+    if name in _REMOVED:
+        return AttributeError(f"{module}.{name} was removed: it belonged to a feature that is not built yet (see ROADMAP.md).")
+
+    return AttributeError(f"module {module!r} has no attribute {name!r}")
+
+
+def __getattr__(name: str) -> object:
+    raise missing_error(__name__, name)

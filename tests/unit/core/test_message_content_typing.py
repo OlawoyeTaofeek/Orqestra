@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from orqestra.core.blocks import ImagePart, ProviderPart, ReasoningPart, TextPart
 from orqestra.core.messages import AIMessage, HumanMessage
-from orqestra.llm import LLM, FakeProvider
+from orqestra.llm import LLM
+from orqestra.testing import FakeProvider
 
 
 def test_an_assistant_string_becomes_one_text_block() -> None:

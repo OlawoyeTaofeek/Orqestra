@@ -12,7 +12,7 @@ import pytest
 from orqestra.core.errors import RateLimitError, StreamInterruptedError
 from orqestra.core.events import StreamAccumulator, TextDelta
 from orqestra.core.types import ChatRequest, ChatResponse
-from orqestra.llm import FakeProvider, Reply
+from orqestra.testing import FakeProvider, Reply
 
 T = TypeVar("T")
 

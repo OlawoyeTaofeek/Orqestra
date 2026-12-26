@@ -25,9 +25,6 @@ from orqestra.core.protocols import (
     StreamingProvider,
     Tool,
     ToolContext,
-    VectorMatch,
-    VectorRecord,
-    VectorStore,
     ensure_implements,
     missing_members,
 )
@@ -147,7 +144,7 @@ class TestOtherProtocols:
                 return ApprovalDecision(decision="approved")
 
         assert isinstance(G(), Guardrail) and isinstance(A(), ApprovalHandler)
-        assert not isinstance(G(), VectorStore)
+        assert not isinstance(A(), Guardrail)
 
 
 class TestModels:
@@ -161,11 +158,6 @@ class TestModels:
     def test_approval_decision(self) -> None:
         assert ApprovalDecision(decision="modified", arguments={"a": 1}).approved
         assert not ApprovalDecision(decision="rejected").approved
-
-    def test_vector_models(self) -> None:
-        record = VectorRecord(id="1", vector=[0.1, 0.2])  # type: ignore[arg-type]
-        assert record.vector == (0.1, 0.2)
-        assert VectorMatch(id="1", score=0.9).metadata == {}
 
 
 class TestHelpers:

@@ -11,7 +11,7 @@ import pytest
 from pydantic import BaseModel
 
 import orqestra as oq
-from orqestra.llm import Reply
+from orqestra.testing import Reply
 
 
 @oq.tool
@@ -232,16 +232,24 @@ def priced(*replies: Any, **kw: Any) -> oq.ToolLoop:
     return oq.ToolLoop(llm, [get_weather], **kw)
 
 
-def test_the_cost_limit_stops_the_run_before_more_tools_run() -> None:
-    usage = oq.Usage(input_tokens=10, output_tokens=0)
+def _cheap_input(*replies: Any, **kw: Any) -> oq.ToolLoop:
+    """$0.001 an output token, almost nothing for input: each call's worst case is its max_tokens."""
+    fake = oq.testing.FakeProvider(replies, prices=oq.catalog.Price(input=0.001, output=1000.0))
+    llm = oq.LLM("fake:m", settings=oq.Settings(), providers={"fake": fake}, clock=oq.testing.FakeClock())
+
+    return oq.ToolLoop(llm, [get_weather], **kw)
+
+
+def test_the_cost_limit_refuses_the_call_that_could_overspend() -> None:
+    usage = oq.Usage(input_tokens=1, output_tokens=10)  # $0.01 a call, and max_tokens=10 makes the worst case $0.01 too
     script = [Reply(tool_calls=[oq.ToolCall(name="get_weather", arguments={"city": f"c{n}"})], usage=usage) for n in range(5)]
 
-    with pytest.raises(oq.BudgetExceededError):
-        priced(*script, max_cost_usd=0.015).run("go")
+    with pytest.raises(oq.BudgetExceededError, match="cannot cover this call"):
+        _cheap_input(*script, max_cost_usd=0.025).run("go", max_tokens=10)
 
-    result = priced(*script, max_cost_usd=0.015, on_limit="return").run("go")
-    assert result.stop_reason == "budget" and len(result.steps) == 2 and len(result.executions) == 1
-    assert result.cost_usd == pytest.approx(0.02)
+    result = _cheap_input(*script, max_cost_usd=0.025, on_limit="return").run("go", max_tokens=10)
+    assert result.stop_reason == "budget" and len(result.steps) == 2 and len(result.executions) == 2
+    assert result.cost_usd == pytest.approx(0.02)  # the third call would have reached $0.03: it was never sent
 
 
 def test_the_cost_also_counts_toward_the_callers_budget() -> None:

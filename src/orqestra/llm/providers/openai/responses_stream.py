@@ -38,9 +38,11 @@ from orqestra.core.events import (
 from orqestra.core.usage import Usage
 from orqestra.llm.providers.openai.responses_translate import (
     citation_from,
+    count_searches,
     finish_from_response,
     usage_from_openai,
 )
+from orqestra.llm.pricing import with_hosted_calls
 
 __all__ = ["translate_stream"]
 
@@ -221,7 +223,7 @@ async def translate_stream(
             model=model,
         )
 
-    final: Usage = usage_from_openai(done.get("usage"))
+    final: Usage = with_hosted_calls(usage_from_openai(done.get("usage")), "openai", "web_search", count_searches(done))
     details = done.get("incomplete_details")
     reason = details.get("reason") if isinstance(details, Mapping) else None
     status = done.get("status")

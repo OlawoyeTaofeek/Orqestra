@@ -46,6 +46,14 @@ class OpenRouterProvider(OpenAIStyleProvider):
     catalog = config.CATALOG
     supports_top_k = config.SUPPORTS_TOP_K
 
+    def reported_cost(self, usage: Mapping[str, Any]) -> float | None:
+        """OpenRouter returns what each request cost in ``usage.cost``, with every response and no extra parameter
+        (https://openrouter.ai/docs/use-cases/usage-accounting, read 2026-12-20). The amount is in OpenRouter credits;
+        that page does not state their dollar value, and Orqestra counts one credit as one US dollar."""
+        cost = usage.get("cost")
+
+        return float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0 else None
+
     def parse_listing(self, item: Mapping[str, Any]) -> ModelListing:
         pricing = item.get("pricing")
         pricing = pricing if isinstance(pricing, Mapping) else {}

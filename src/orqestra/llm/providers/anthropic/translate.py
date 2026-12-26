@@ -14,6 +14,7 @@ Rules worth knowing
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -50,6 +51,8 @@ from orqestra.core.messages import (
 from orqestra.core.types import ChatRequest, ChatResponse, FinishReason
 from orqestra.core.usage import Usage
 from orqestra.llm.providers.anthropic import config
+from orqestra.core.types import ToolSpec
+from orqestra.llm.pricing import with_hosted_calls
 
 __all__ = [
     "Wire",
@@ -142,6 +145,10 @@ def build_request(
         body["metadata"] = {"user_id": request.user}
 
     _apply_tools(request, body, traits, model, name)
+
+    if "tools" not in body:
+        _tool_history_as_text(messages)
+
     _apply_response_format(request, body, model, name)
     _apply_reasoning(request, body, traits, model, name, max_tokens)
 
@@ -219,6 +226,41 @@ def _convert_messages(
     _tool_results_first(out)
 
     return _system_field(system_blocks), out
+
+
+def _tool_history_as_text(messages: list[dict[str, Any]]) -> None:
+    """Rewrite earlier tool calls and results as text, for a request that offers no tools.
+
+    Anthropic refuses ``tool_use`` and ``tool_result`` blocks in a request without ``tools``. That happens when a
+    conversation that used tools continues with a model that has none (an agent handing over to one without tools).
+    The model still reads what was called and what came back.
+    """
+    names: dict[str, str] = {}
+
+    for message in messages:
+        blocks: list[dict[str, Any]] = []
+
+        for block in message["content"]:
+            kind = block.get("type")
+
+            if kind == "tool_use":
+                names[block["id"]] = block["name"]
+                arguments = json.dumps(block.get("input") or {}, ensure_ascii=False)
+                blocks.append({"type": "text", "text": f"[called the tool {block['name']} with {arguments}]"})
+            elif kind == "tool_result":
+                tool = names.get(block["tool_use_id"], "a tool")
+                label = "error from" if block.get("is_error") else "result of"
+                content = block.get("content")
+
+                if isinstance(content, str):
+                    blocks.append({"type": "text", "text": f"[{label} {tool}: {content}]"})
+                else:
+                    blocks.append({"type": "text", "text": f"[{label} {tool}:]"})
+                    blocks.extend(content or [])
+            else:
+                blocks.append(block)
+
+        message["content"] = blocks
 
 
 def _blank(part: Any) -> bool:
@@ -470,6 +512,28 @@ def _apply_sampling(
     body.update(given)
 
 
+def _hosted_tool(tool: ToolSpec, model: str, name: str) -> dict[str, Any]:
+    """An ``oq.hosted`` tool as Anthropic's own server tool (checked 2026-12-18; no beta header needed)."""
+    kind = tool.provider_data["hosted"]
+    options: dict[str, Any] = dict(tool.provider_data.get("options") or {})
+
+    if kind == "web_search":
+        entry: dict[str, Any] = {"type": "web_search_20250305", "name": "web_search", "max_uses": options.get("max_uses", 5)}
+
+        if options.get("allowed_domains"):
+            entry["allowed_domains"] = options["allowed_domains"]
+
+        if options.get("country") or options.get("city"):
+            entry["user_location"] = {"type": "approximate", **{k: options[k] for k in ("country", "city") if options.get(k)}}
+
+        return entry
+
+    if kind == "code_execution":
+        return {"type": "code_execution_20250825", "name": "code_execution"}
+
+    raise UnsupportedFeatureError(f"Anthropic has no hosted {kind}.", features=[f"hosted_{kind}"], provider=name, model=model)
+
+
 def _apply_tools(
     request: ChatRequest,
     body: dict[str, Any],
@@ -483,6 +547,10 @@ def _apply_tools(
     tools: list[dict[str, Any]] = []
 
     for tool in request.tools:
+        if tool.type == "builtin" and "hosted" in tool.provider_data:
+            tools.append(_hosted_tool(tool, model, name))
+            continue
+
         entry: dict[str, Any] = {
             "name": tool.name,
             "description": tool.description,
@@ -668,8 +736,13 @@ def _deep_update(target: dict[str, Any], extra: Mapping[str, Any]) -> None:
 
 
 def usage_from_anthropic(raw: Mapping[str, Any] | None) -> Usage:
-    """Orqestra ``Usage`` from an Anthropic usage object (cache reads and writes counted, thinking tokens split out)."""
-    return Usage.from_provider(raw, provider=_PROVIDER)
+    """Orqestra ``Usage`` from an Anthropic usage object (cache reads and writes counted, thinking tokens split out,
+    hosted web searches counted from ``server_tool_use``)."""
+    usage = Usage.from_provider(raw, provider=_PROVIDER)
+    server = (raw or {}).get("server_tool_use")
+    searches = server.get("web_search_requests") if isinstance(server, Mapping) else None
+
+    return with_hosted_calls(usage, "anthropic", "web_search", searches) if isinstance(searches, int) else usage
 
 
 def stop_reason_to_finish(

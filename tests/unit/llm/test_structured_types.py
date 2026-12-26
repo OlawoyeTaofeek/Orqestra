@@ -16,8 +16,10 @@ from orqestra.core.errors import StructuredOutputError
 from orqestra.core.settings import Settings
 from orqestra.core.typed_output import is_structured_type, is_wrapped, structured_schema
 from orqestra.core.types import ResponseFormat
-from orqestra.llm import LLM, FakeProvider, Retry
+from orqestra.llm import LLM
 from orqestra.llm.structured import parse_structured
+from orqestra.routing import Retry
+from orqestra.testing import FakeProvider
 
 
 class PersonModel(BaseModel):

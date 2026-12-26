@@ -120,6 +120,7 @@ __all__ = [
     "RoutingSettings",
     "Settings",
     "TelemetrySettings",
+    "ToolkitSettings",
     "configure",
     "deep_merge",
     "error_kinds",
@@ -685,7 +686,11 @@ class LLMSettings(_Section):
 
 
 class BudgetSettings(_Section):
-    """Default spending limits for a run (all unlimited unless set)."""
+    """Spending limits for every run of a client that does not bring its own budget (all unlimited unless set).
+
+    ``unpriced``: what a cost limit does with a model whose price is unknown: ``block`` the call
+    (default) or ``allow`` it, counting its tokens only.
+    """
 
     max_cost_usd: float | None = Field(default=None, ge=0)
     max_input_tokens: int | None = Field(default=None, ge=0)
@@ -694,6 +699,7 @@ class BudgetSettings(_Section):
     max_llm_calls: int | None = Field(default=None, ge=0)
     max_tool_calls: int | None = Field(default=None, ge=0)
     warn_at: float = Field(default=0.8, gt=0, le=1)
+    unpriced: Literal["block", "allow"] = "block"
 
     @property
     def has_limits(self) -> bool:
@@ -721,6 +727,7 @@ class BudgetSettings(_Section):
             warn_at=self.warn_at,
             name=name,
             parent=parent,
+            unpriced=self.unpriced,
         )
 
 
@@ -760,6 +767,34 @@ class TelemetrySettings(_Section):
         return Path(self.sqlite_path).expanduser()
 
 
+class ToolkitSettings(_Section):
+    """Options for one toolkit tool or bundle (the ``toolkit:`` section), e.g. ``toolkit: {tavily: {only: [search]}}``.
+
+    Keys must be environment references (``api_key: ${TAVILY_API_KEY}``), like every key in a config file. An argument
+    given in code wins over these; these win over the environment variable.
+    """
+
+    api_key: SecretStr | None = Field(default=None, repr=False)
+    backend: str | None = None
+    base_url: str | None = None
+    max_results: int | None = Field(default=None, ge=1, le=100)
+    only: list[str] | None = None
+    approve: list[str] | None = None
+    prefix: bool | None = None
+    cost_per_credit: float | None = Field(default=None, ge=0)
+
+    def given(self) -> dict[str, Any]:
+        """The options that are set, without the key."""
+        return {name: getattr(self, name) for name in self.model_fields_set if name != "api_key"}
+
+    def key(self, environ: Mapping[str, str] | None = None) -> str | None:
+        """The key, with its ``${VAR}`` resolved now; ``None`` when not set."""
+        if self.api_key is None:
+            return None
+
+        return expand_env(self.api_key.get_secret_value(), environ).strip() or None
+
+
 class Settings(_Section):
     """All Orqestra configuration. Immutable; build with ``load_settings()`` or directly.
 
@@ -778,6 +813,7 @@ class Settings(_Section):
     run_timeout: float | None = Field(default=None, gt=0)
     budget: BudgetSettings = Field(default_factory=BudgetSettings)
     telemetry: TelemetrySettings = Field(default_factory=TelemetrySettings)
+    toolkit: dict[str, ToolkitSettings] = Field(default_factory=dict)
     source_files: tuple[str, ...] = ()
 
     # ---------------------------------------------------------------- models

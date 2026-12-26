@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
@@ -24,20 +24,20 @@ REFUSED = {
 }
 
 
-def answer(request: httpx.Request) -> httpx.Response:
+def answer(request: httpx2.Request) -> httpx2.Response:
     if DEAD.encode() in request.content:
-        return httpx.Response(400, json=REFUSED)
+        return httpx2.Response(400, json=REFUSED)
 
     if b'"stream":true' in request.content.replace(b" ", b""):
         chunk = '{"id":"1","choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":"stop"}]}'
-        return httpx.Response(200, text=f"data: {chunk}\n\ndata: [DONE]\n\n", headers={"content-type": "text/event-stream"})
+        return httpx2.Response(200, text=f"data: {chunk}\n\ndata: [DONE]\n\n", headers={"content-type": "text/event-stream"})
 
     message = {"role": "assistant", "content": "pong"}
-    return httpx.Response(200, json={"id": "1", "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
+    return httpx2.Response(200, json={"id": "1", "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
 
 
 def client(*models: str) -> oq.LLM:
-    provider = TogetherProvider(api_key="test-key-123", transport=httpx.MockTransport(answer))
+    provider = TogetherProvider(api_key="test-key-123", transport=httpx2.MockTransport(answer))
     return oq.LLM(models=[f"together:{name}" for name in models], providers={"together": provider})
 
 

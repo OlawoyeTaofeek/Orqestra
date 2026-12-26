@@ -1,7 +1,7 @@
 # tests/unit/llm/providers/test_openai_responses.py
 """The OpenAI Responses adapter, offline: the exact JSON sent, replies parsed, the stream, reasoning replay and errors.
 
-``httpx.MockTransport`` stands in for api.openai.com, so every test shows what goes over the wire.
+``httpx2.MockTransport`` stands in for api.openai.com, so every test shows what goes over the wire.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from orqestra.core.blocks import (
@@ -50,17 +50,12 @@ from orqestra.core.messages import (
 )
 from orqestra.core.settings import Settings
 from orqestra.core.types import ChatRequest, ResponseFormat
-from orqestra.llm import (
-    LLM,
-    Model,
-    OpenAIChatProvider,
-    OpenAIResponsesProvider,
-    Retry,
-    get_provider_factory,
-)
+from orqestra.llm import LLM, Model
 from orqestra.llm.providers.openai.responses_translate import build_request
+from orqestra.providers import OpenAIChatProvider, OpenAIResponsesProvider, get_provider_factory
+from orqestra.routing import Retry
 
-Handler = Callable[[httpx.Request], httpx.Response]
+Handler = Callable[[httpx2.Request], httpx2.Response]
 
 MODEL = "gpt-5.5"
 PLAIN = "gpt-4o-mini"
@@ -122,14 +117,14 @@ class Wire:
         self.status = status
         self.reply_headers = headers or {"x-request-id": "req_123"}
         self.seen: list[dict[str, Any]] = []
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         self.seen.append(json.loads(request.content))
         index = min(len(self.seen) - 1, len(self.bodies) - 1)
 
-        return httpx.Response(
+        return httpx2.Response(
             self.status, json=self.bodies[index], headers=self.reply_headers
         )
 
@@ -140,7 +135,7 @@ class Wire:
 
 def llm_for(handler: Handler, model: str = MODEL, **options: Any) -> LLM:
     provider = OpenAIResponsesProvider(
-        api_key="sk-test", transport=httpx.MockTransport(handler)
+        api_key="sk-test", transport=httpx2.MockTransport(handler)
     )
 
     return LLM(
@@ -172,8 +167,8 @@ def sse(*events: dict[str, Any]) -> str:
 
 
 def stream_events(text: str) -> Handler:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             text=text,
             headers={"content-type": "text/event-stream", "x-request-id": "req_s"},
@@ -720,10 +715,10 @@ def test_text_stream() -> None:
 def test_the_request_asks_for_a_stream() -> None:
     wire = Wire()
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         wire(request)
 
-        return httpx.Response(200, text=sse(CREATED, text_delta("x"), completed()))
+        return httpx2.Response(200, text=sse(CREATED, text_delta("x"), completed()))
 
     list(llm_for(handler).stream("hi"))
 

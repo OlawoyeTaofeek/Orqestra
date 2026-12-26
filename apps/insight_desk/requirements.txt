@@ -1,0 +1,4 @@
+# Insight Desk needs the Orqestra SDK (pip install -e . from the repository root) and:
+streamlit>=1.40
+pandas>=2.0
+python-dotenv>=1.0

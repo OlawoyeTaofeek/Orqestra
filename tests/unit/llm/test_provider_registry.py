@@ -6,14 +6,8 @@ from __future__ import annotations
 import pytest
 
 from orqestra.core.errors import ProviderAlreadyRegisteredError, UnknownProviderError
-from orqestra.llm import (
-    FakeProvider,
-    GroqProvider,
-    get_provider_factory,
-    provider_names,
-    register_provider,
-    unregister_provider,
-)
+from orqestra.providers import GroqProvider, get_provider_factory, provider_names, register_provider, unregister_provider
+from orqestra.testing import FakeProvider
 
 
 def test_builtins_are_registered() -> None:
@@ -53,7 +47,7 @@ def test_empty_name_rejected() -> None:
 
 
 def test_every_provider_package_is_registered_with_its_conventional_name() -> None:
-    from orqestra.llm import (
+    from orqestra.providers import (
         DeepSeekProvider,
         FireworksProvider,
         HuggingFaceProvider,

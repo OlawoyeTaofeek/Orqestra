@@ -6,14 +6,14 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
 from orqestra.core.context import FakeClock
 from orqestra.core.settings import Settings, configure, reset_settings
-from orqestra.llm import HuggingFaceHub, OpenRouterProvider, TogetherProvider
 from orqestra.llm.pricing import Price
+from orqestra.providers import HuggingFaceHub, OpenRouterProvider, TogetherProvider
 
 # Shaped like Together's reference: a bare array; "pricing" holds numbers.
 TOGETHER_LIST = [
@@ -40,8 +40,8 @@ def router_page(ids: list[str], nxt: str | None) -> dict[str, Any]:
     return {"data": models, "links": {"next": nxt} if nxt else {}, "totalCount": 99}
 
 
-def together(transport: httpx.MockTransport | None = None, **kw: Any) -> TogetherProvider:
-    t = transport or httpx.MockTransport(lambda r: httpx.Response(200, json=TOGETHER_LIST))
+def together(transport: httpx2.MockTransport | None = None, **kw: Any) -> TogetherProvider:
+    t = transport or httpx2.MockTransport(lambda r: httpx2.Response(200, json=TOGETHER_LIST))
 
     return TogetherProvider(api_key="k", transport=t, **kw)
 
@@ -75,7 +75,7 @@ def test_a_shipped_price_is_replaced_by_the_live_one_for_the_same_model() -> Non
     old = TogetherProvider(api_key="k").price(shipped)
     assert old is not None
     live = [{"id": shipped, "type": "chat", "pricing": {"input": 123.0, "output": 456.0}}]
-    p = TogetherProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(200, json=live)))
+    p = TogetherProvider(api_key="k", transport=httpx2.MockTransport(lambda r: httpx2.Response(200, json=live)))
     asyncio.run(p.refresh_prices())
 
     assert p.price(shipped).input == 123.0  # type: ignore[union-attr]  # live beats shipped
@@ -83,7 +83,7 @@ def test_a_shipped_price_is_replaced_by_the_live_one_for_the_same_model() -> Non
 
 def test_openrouter_prices_are_converted_from_dollars_per_token() -> None:
     pages = {"/api/v1/models": router_page(["a/m"], None)}
-    p = OpenRouterProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(200, json=pages[r.url.path])))
+    p = OpenRouterProvider(api_key="k", transport=httpx2.MockTransport(lambda r: httpx2.Response(200, json=pages[r.url.path])))
     listings = {m.id: m for m in asyncio.run(p.alist_models())}
     m = listings["a/m"]
 
@@ -97,13 +97,13 @@ def test_openrouter_prices_are_converted_from_dollars_per_token() -> None:
 def test_openrouter_follows_the_next_page_link() -> None:
     seen: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(str(request.url.query, "utf-8") if isinstance(request.url.query, bytes) else str(request.url.query))
         first = not request.url.params.get("offset")
 
-        return httpx.Response(200, json=router_page(["p/one"], "/api/v1/models?offset=500&limit=500") if first else router_page(["p/two"], None))
+        return httpx2.Response(200, json=router_page(["p/one"], "/api/v1/models?offset=500&limit=500") if first else router_page(["p/two"], None))
 
-    p = OpenRouterProvider(api_key="k", transport=httpx.MockTransport(handler))
+    p = OpenRouterProvider(api_key="k", transport=httpx2.MockTransport(handler))
     ids = [m.id for m in asyncio.run(p.alist_models())]
 
     assert "p/one" in ids and "p/two" in ids and len(seen) == 2
@@ -111,7 +111,7 @@ def test_openrouter_follows_the_next_page_link() -> None:
 
 def test_the_client_refreshes_every_provider_and_a_failure_does_not_raise() -> None:
     good = together()
-    bad = OpenRouterProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(500, json={"error": "down"})))
+    bad = OpenRouterProvider(api_key="k", transport=httpx2.MockTransport(lambda r: httpx2.Response(500, json={"error": "down"})))
     llm = oq.LLM(
         models=[oq.Model("together:acme/chat-1", id="t"), oq.Model("openrouter:a/m", id="o")],
         settings=Settings(), providers={"together": good, "openrouter": bad}, clock=FakeClock(),
@@ -124,16 +124,16 @@ def test_the_client_refreshes_every_provider_and_a_failure_does_not_raise() -> N
 
 
 def test_a_chat_cost_uses_the_live_price() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/models"):
-            return httpx.Response(200, json=TOGETHER_LIST)
+            return httpx2.Response(200, json=TOGETHER_LIST)
 
         body = {"id": "r", "model": "acme/chat-1", "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0}}
 
-        return httpx.Response(200, json=body)
+        return httpx2.Response(200, json=body)
 
-    p = together(httpx.MockTransport(handler))
+    p = together(httpx2.MockTransport(handler))
     llm = oq.LLM("together:acme/chat-1", settings=Settings(), providers={"together": p}, clock=FakeClock())
     llm.refresh_prices()
 

@@ -1,7 +1,7 @@
 # tests/unit/llm/providers/test_anthropic.py
 """The Anthropic adapter, offline: the exact JSON sent, replies parsed, the stream, thinking rules, errors and prices.
 
-``httpx.MockTransport`` stands in for api.anthropic.com, so every test shows what goes over the wire.
+``httpx2.MockTransport`` stands in for api.anthropic.com, so every test shows what goes over the wire.
 """
 
 from __future__ import annotations
@@ -10,9 +10,10 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
+from orqestra.catalog import ModelCatalog, get_catalog
 from orqestra.core.blocks import (
     CacheControl,
     DocumentPart,
@@ -49,11 +50,13 @@ from orqestra.core.messages import (
 )
 from orqestra.core.settings import Settings
 from orqestra.core.types import ChatRequest
-from orqestra.llm import LLM, AnthropicProvider, Model, ModelCatalog, Retry, get_catalog
+from orqestra.llm import LLM, Model
 from orqestra.llm.providers.anthropic import config
 from orqestra.llm.providers.anthropic.translate import build_request, safe_id
+from orqestra.providers import AnthropicProvider
+from orqestra.routing import Retry
 
-Handler = Callable[[httpx.Request], httpx.Response]
+Handler = Callable[[httpx2.Request], httpx2.Response]
 
 SONNET = "claude-sonnet-5-5"
 HAIKU_45 = "claude-haiku-4-5"
@@ -103,14 +106,14 @@ class Wire:
         self.status = status
         self.reply_headers = headers or {"request-id": "req_123"}
         self.seen: list[dict[str, Any]] = []
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         self.seen.append(json.loads(request.content))
         index = min(len(self.seen) - 1, len(self.bodies) - 1)
 
-        return httpx.Response(
+        return httpx2.Response(
             self.status, json=self.bodies[index], headers=self.reply_headers
         )
 
@@ -121,7 +124,7 @@ class Wire:
 
 def llm_for(handler: Handler, model: str = SONNET, **options: Any) -> LLM:
     provider = AnthropicProvider(
-        api_key="sk-ant-test", transport=httpx.MockTransport(handler)
+        api_key="sk-ant-test", transport=httpx2.MockTransport(handler)
     )
 
     return LLM(
@@ -155,8 +158,8 @@ def sse(*events: dict[str, Any]) -> str:
 
 
 def stream_events(text: str, status: int = 200) -> Handler:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             status,
             text=text,
             headers={"content-type": "text/event-stream", "request-id": "req_s"},
@@ -515,6 +518,7 @@ def test_parallel_tool_results_share_one_user_message_and_errors_are_flagged() -
         calls[0].respond("sunny"),
         calls[1].respond("boom", is_error=True),
         user("thanks"),
+        tools=[WEATHER],
     )
     results = body["messages"][2]["content"]
 
@@ -525,11 +529,43 @@ def test_parallel_tool_results_share_one_user_message_and_errors_are_flagged() -
 
 def test_foreign_tool_call_ids_are_made_safe_consistently() -> None:
     call = ToolCall(id="call.1:abc", name="get_weather", arguments={})
-    body = wire_of(user("x"), AIMessage("", tool_calls=[call]), call.respond("ok"))
+    body = wire_of(user("x"), AIMessage("", tool_calls=[call]), call.respond("ok"), tools=[WEATHER])
 
     assert safe_id("call.1:abc") == "call_1_abc"
     assert body["messages"][1]["content"][0]["id"] == "call_1_abc"
     assert body["messages"][2]["content"][0]["tool_use_id"] == "call_1_abc"
+
+
+def test_tool_history_becomes_text_when_the_request_offers_no_tools() -> None:
+    """Anthropic refuses tool blocks without ``tools``: an agent handing over to one with no tools sends this."""
+    calls = [
+        ToolCall(id="a", name="get_weather", arguments={"city": "Lagos"}),
+        ToolCall(id="b", name="get_weather", arguments={"city": "Accra"}),
+    ]
+    body = wire_of(
+        user("Weather in Lagos and Accra?"),
+        AIMessage("Checking.", tool_calls=calls),
+        calls[0].respond({"temp_c": 31}),
+        calls[1].respond("station offline", is_error=True),
+        user("Summarise."),
+    )
+    blocks = [block for message in body["messages"] for block in message["content"]]
+
+    assert "tools" not in body
+    assert all(block["type"] == "text" for block in blocks)
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
+    texts = [block["text"] for block in blocks]
+    assert '[called the tool get_weather with {"city": "Lagos"}]' in texts
+    assert '[result of get_weather: {"temp_c": 31}]' in texts
+    assert "[error from get_weather: station offline]" in texts
+    assert texts[-1] == "Summarise."
+
+
+def test_tool_history_stays_as_tool_blocks_when_tools_are_offered() -> None:
+    call = ToolCall(id="a", name="get_weather", arguments={"city": "Lagos"})
+    body = wire_of(user("x"), AIMessage("", tool_calls=[call]), call.respond("ok"), tools=[WEATHER])
+
+    assert [b["type"] for m in body["messages"] for b in m["content"]] == ["text", "tool_use", "tool_result"]
 
 
 # =============================================================================
@@ -975,10 +1011,10 @@ def test_stream_without_message_stop_is_an_interruption() -> None:
 def test_stream_request_sets_stream_true() -> None:
     seen: list[dict[str, Any]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(json.loads(request.content))
 
-        return httpx.Response(
+        return httpx2.Response(
             200, text=text_stream("hi"), headers={"content-type": "text/event-stream"}
         )
 
@@ -1088,7 +1124,7 @@ def test_images_and_pdfs_are_allowed_audio_is_not() -> None:
 
 
 def test_registered_as_anthropic() -> None:
-    from orqestra.llm import get_provider_factory
+    from orqestra.providers import get_provider_factory
 
     assert get_provider_factory("anthropic") is AnthropicProvider
 
@@ -1098,12 +1134,12 @@ def test_count_tokens_uses_the_free_endpoint_without_generation_fields() -> None
 
     seen: list[tuple[str, dict[str, Any]]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append((request.url.path, json.loads(request.content)))
 
-        return httpx.Response(200, json={"input_tokens": 42})
+        return httpx2.Response(200, json={"input_tokens": 42})
 
-    provider = AnthropicProvider(api_key="k", transport=httpx.MockTransport(handler))
+    provider = AnthropicProvider(api_key="k", transport=httpx2.MockTransport(handler))
     count = asyncio.run(provider.count_tokens(ChatRequest(messages=[system("Be brief."), user("hi")], model=SONNET, max_tokens=99)))
 
     assert count == 42

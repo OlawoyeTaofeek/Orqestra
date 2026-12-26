@@ -13,6 +13,9 @@ from typing import TYPE_CHECKING
 
 # The public modules, so that `oq.errors` works after `import orqestra as oq`.
 from orqestra import (
+    agents as agents,
+)
+from orqestra import (
     catalog as catalog,
 )
 from orqestra import (
@@ -29,6 +32,9 @@ from orqestra import (
 )
 from orqestra import (
     llm as llm,
+)
+from orqestra import (
+    mcp as mcp,
 )
 from orqestra import (
     media as media,
@@ -52,7 +58,19 @@ from orqestra import (
     settings as settings,
 )
 from orqestra import (
+    hosted as hosted,
+)
+from orqestra import (
+    observability as observability,
+)
+from orqestra import (
+    stores as stores,
+)
+from orqestra import (
     testing as testing,
+)
+from orqestra import (
+    toolkit as toolkit,
 )
 from orqestra import (
     tools as tools,
@@ -60,6 +78,7 @@ from orqestra import (
 from orqestra import (
     types as types,
 )
+from orqestra.agents import Agent, AgentResult, History, handoff
 from orqestra.core.blocks import AudioPart, DocumentPart, ImagePart, ToolCall
 from orqestra.core.context import Budget, RunContext
 from orqestra.core.errors import (
@@ -86,10 +105,12 @@ from orqestra.tools.executor import ToolExecution
 from orqestra.tools.guards import AllowTools, ArgumentGuard, CallLimit, DenyTools, ReadOnly
 from orqestra.tools.loop import ToolLoop, ToolLoopResult, arun_tools, run_tools
 
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.0"
 
 __all__ = [
     "LLM",
+    "Agent",
+    "AgentResult",
     "AllowTools",
     "ApprovalDecision",
     "ArgumentGuard",
@@ -102,6 +123,7 @@ __all__ = [
     "DocumentPart",
     "Fallback",
     "GuardrailResult",
+    "History",
     "HookManager",
     "ImagePart",
     "Model",
@@ -125,6 +147,7 @@ __all__ = [
     "arun_tools",
     "assistant",
     "embed",
+    "handoff",
     "image",
     "load_settings",
     "run_tools",

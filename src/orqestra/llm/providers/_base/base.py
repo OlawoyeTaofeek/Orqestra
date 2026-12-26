@@ -21,7 +21,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping
 from typing import Any, ClassVar
 
-import httpx
+import httpx2
 
 from orqestra.core.errors import (
     ConfigurationError,
@@ -32,6 +32,7 @@ from orqestra.core.events import StreamEvent
 from orqestra.core.settings import DEFAULT_API_KEY_ENV
 from orqestra.core.types import ChatRequest, ChatResponse, ModelCapabilities
 from orqestra.llm.capabilities import ModelCatalog, ModelInfo
+from orqestra.llm.price_sources import PriceLookup, shared_price, yours
 from orqestra.llm.pricing import Price
 from orqestra.llm.providers._base.http import HttpTransport
 
@@ -48,7 +49,7 @@ class BaseProvider(ABC):
         timeout: Default seconds per request.
         headers: Extra headers for every request.
         options: Adapter-specific settings.
-        transport: An ``httpx`` transport replacing the network (tests).
+        transport: An ``httpx2`` transport replacing the network (tests).
         capabilities: Per-model overrides, ``{"model-name": ModelCapabilities(...)}``, or a single
             ``ModelCapabilities`` applied to every model. Beats the catalog.
         prices: Per-model overrides, ``{"model-name": Price(...)}``, or a single ``Price`` for every model.
@@ -76,7 +77,7 @@ class BaseProvider(ABC):
         timeout: float = 60.0,
         headers: Mapping[str, str] | None = None,
         options: Mapping[str, Any] | None = None,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
         capabilities: Mapping[str, ModelCapabilities] | ModelCapabilities | None = None,
         prices: Mapping[str, Price] | Price | None = None,
         catalog: ModelCatalog | None = None,
@@ -141,16 +142,27 @@ class BaseProvider(ABC):
         return self._catalog.get(model) if self._catalog is not None else None
 
     def price(self, model: str) -> Price | None:
-        """What ``model`` costs: your override, else the catalog, else ``None`` (unpriced)."""
+        """What ``model`` costs, or ``None`` (unpriced). ``priced`` also says where the price came from."""
+        return self.priced(model).price
+
+    def priced(self, model: str) -> PriceLookup:
+        """``model``'s price and its source: your override, else the shared lists (LiteLLM, then ``models.json``;
+        see ``orqestra.llm.price_sources``)."""
+        override = self._override_price(model)
+
+        return override if override.price is not None else self.shared_price(model)
+
+    def _override_price(self, model: str) -> PriceLookup:
         prices = self._prices
 
         if isinstance(prices, Price):
-            return prices
+            return yours(prices)
 
-        if prices is not None and model in prices:
-            return prices[model]
+        return yours(prices.get(model) if prices is not None else None)
 
-        return self._catalog.price(model) if self._catalog is not None else None
+    def shared_price(self, model: str) -> PriceLookup:
+        """The price from the shared lists for this provider (``default_name`` picks its LiteLLM entries)."""
+        return shared_price(self.default_name, model, self._catalog)
 
     def catalog_reasoning_efforts(self, model: str) -> tuple[str, ...] | None:
         """The thinking levels the catalog lists for ``model``, or ``None`` when it lists none."""

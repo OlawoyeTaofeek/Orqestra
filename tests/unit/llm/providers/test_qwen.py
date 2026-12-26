@@ -3,15 +3,16 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 
 import orqestra as oq
+from orqestra.catalog import price_for
 from orqestra.core.context import FakeClock
 from orqestra.core.errors import ConfigurationError, MissingCredentialsError
 from orqestra.core.settings import Settings
-from orqestra.llm import QwenProvider, get_provider_factory, price_for
 from orqestra.llm.providers.qwen import config
+from orqestra.providers import QwenProvider, get_provider_factory
 
 
 def test_the_default_region_is_singapore_and_each_region_has_its_own_address() -> None:
@@ -57,9 +58,9 @@ def test_the_catalog_prices_qwen_plus_with_its_long_prompt_tier() -> None:
 
 
 def test_a_chat_call_goes_to_the_regional_address_with_the_bearer_key() -> None:
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
         body = {
             "id": "r",
@@ -68,9 +69,9 @@ def test_a_chat_call_goes_to_the_regional_address_with_the_bearer_key() -> None:
             "usage": {"prompt_tokens": 100_000, "completion_tokens": 0},
         }
 
-        return httpx.Response(200, json=body)
+        return httpx2.Response(200, json=body)
 
-    provider = QwenProvider(api_key="q-key", region="intl", transport=httpx.MockTransport(handler))
+    provider = QwenProvider(api_key="q-key", region="intl", transport=httpx2.MockTransport(handler))
     llm = oq.LLM("qwen:qwen-plus", settings=Settings(), providers={"qwen": provider}, clock=FakeClock())
     response = llm.chat("hi")
 

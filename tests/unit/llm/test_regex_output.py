@@ -8,7 +8,7 @@ import json
 import re
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from orqestra.core.context import FakeClock
@@ -22,23 +22,17 @@ from orqestra.core.events import EventBus
 from orqestra.core.messages import user
 from orqestra.core.settings import Settings
 from orqestra.core.types import ChatRequest, ModelCapabilities, ResponseFormat
-from orqestra.llm import (
-    LLM,
-    AnthropicProvider,
-    FakeProvider,
-    Model,
-    OpenAIChatProvider,
-    Reply,
-    Retry,
-    TogetherProvider,
-)
+from orqestra.llm import LLM, Model
 from orqestra.llm.providers.anthropic.translate import build_request
+from orqestra.providers import AnthropicProvider, OpenAIChatProvider, TogetherProvider
+from orqestra.routing import Retry
+from orqestra.testing import FakeProvider, Reply
 
 PATTERN = "(positive|neutral|negative)"
 
 
 def together(text: str, seen: list[dict[str, Any]] | None = None) -> TogetherProvider:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if seen is not None:
             seen.append(json.loads(request.content))
 
@@ -49,9 +43,9 @@ def together(text: str, seen: list[dict[str, Any]] | None = None) -> TogetherPro
             "usage": {"prompt_tokens": 40, "completion_tokens": 2},
         }
 
-        return httpx.Response(200, json=body)
+        return httpx2.Response(200, json=body)
 
-    return TogetherProvider(api_key="k", transport=httpx.MockTransport(handler))
+    return TogetherProvider(api_key="k", transport=httpx2.MockTransport(handler))
 
 
 def llm_with(providers: dict[str, Any], *models: Model) -> LLM:
@@ -127,8 +121,8 @@ def test_anthropic_and_openai_refuse_a_regex() -> None:
 # ---- routing ----------------------------------------------------------------
 def test_router_skips_models_that_cannot_do_regex() -> None:
     seen: list[dict[str, Any]] = []
-    anthropic = AnthropicProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(500)))
-    openai = OpenAIChatProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+    anthropic = AnthropicProvider(api_key="k", transport=httpx2.MockTransport(lambda r: httpx2.Response(500)))
+    openai = OpenAIChatProvider(api_key="k", transport=httpx2.MockTransport(lambda r: httpx2.Response(500)))
     llm = llm_with(
         {"anthropic": anthropic, "openai": openai, "together": together("neutral", seen)},
         Model("anthropic:claude-haiku-5-5", id="claude"),
@@ -167,13 +161,13 @@ def test_route_helpers_are_never_none() -> None:
 def test_shared_temperature_is_left_off_models_that_reject_it() -> None:
     seen: list[dict[str, Any]] = []
 
-    def claude(request: httpx.Request) -> httpx.Response:
+    def claude(request: httpx2.Request) -> httpx2.Response:
         seen.append(json.loads(request.content))
         body = {"id": "m", "model": "claude-haiku-5-5", "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "usage": {"input_tokens": 3, "output_tokens": 1}}
 
-        return httpx.Response(200, json=body)
+        return httpx2.Response(200, json=body)
 
-    provider = AnthropicProvider(api_key="k", transport=httpx.MockTransport(claude))
+    provider = AnthropicProvider(api_key="k", transport=httpx2.MockTransport(claude))
     settings = Settings.model_validate({"llm": {"temperature": 0.2}})
     llm = LLM(models=Model("anthropic:claude-haiku-5-5"), settings=settings, providers={"anthropic": provider}, bus=EventBus(), clock=FakeClock(), retry=Retry(max_attempts=1))
 
@@ -182,7 +176,7 @@ def test_shared_temperature_is_left_off_models_that_reject_it() -> None:
 
 
 def test_temperature_set_on_the_model_or_the_call_is_still_refused() -> None:
-    provider = AnthropicProvider(api_key="k", transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+    provider = AnthropicProvider(api_key="k", transport=httpx2.MockTransport(lambda r: httpx2.Response(500)))
 
     def build(model: Model) -> LLM:
         return LLM(models=model, settings=Settings(), providers={"anthropic": provider}, bus=EventBus(), clock=FakeClock(), retry=Retry(max_attempts=1))

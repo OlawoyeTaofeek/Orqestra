@@ -1,13 +1,15 @@
 """Which certificates Orqestra trusts for HTTPS: the ones your computer trusts.
 
-``httpx`` on its own trusts only a list shipped with Python (``certifi``). That fails with
-``CERTIFICATE_VERIFY_FAILED`` wherever HTTPS is inspected by something the computer trusts but Python does not know:
+A list shipped with Python (``certifi``) is not enough: it fails with ``CERTIFICATE_VERIFY_FAILED`` wherever HTTPS is inspected by something the computer trusts but Python does not know:
 an antivirus such as Avast, or a company or school network. Browsers work there because they ask the operating system,
 and so does this module.
 
 Certificates are always checked. Expired, self-signed and wrong-host certificates are refused as before.
 
 ``SSL_CERT_FILE`` and ``SSL_CERT_DIR`` still win when they are set: then only those certificates are trusted.
+
+``httpx2`` also uses the operating system's certificates by default. Orqestra still builds the context itself, so the
+rules above hold whatever the HTTP library's defaults are, including the fallback for small containers.
 """
 
 from __future__ import annotations
@@ -23,9 +25,11 @@ __all__ = ["system_trust"]
 
 
 def system_trust() -> ssl.SSLContext | bool:
-    """What to pass to ``httpx`` as ``verify``."""
-    if os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
-        return True  # httpx reads these variables itself
+    """What to pass to ``httpx2`` as ``verify``."""
+    cafile, capath = os.environ.get("SSL_CERT_FILE") or None, os.environ.get("SSL_CERT_DIR") or None
+
+    if cafile or capath:  # only the certificates named there, read here rather than left to the library's defaults
+        return ssl.create_default_context(cafile=cafile, capath=capath)
 
     return _context()
 

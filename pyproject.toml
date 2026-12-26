@@ -24,32 +24,71 @@ classifiers = [
 ]
 dependencies = [
     "certifi",
-    "httpx>=0.27",
+    "httpx2>=2.18.2",
     "pydantic>=2.6",
     "pyyaml>=6.0",
+    "rich>=15.0.0",
     # HTTPS that works behind an antivirus or a company network (see llm/providers/_base/tls.py)
     "truststore>=0.10; sys_platform == 'win32' or sys_platform == 'darwin'",
     "typing-extensions>=4.7",
 ]
 
+[project.scripts]
+orqestra = "orqestra.cli.main:main"
+
 [project.urls]
+Homepage = "https://github.com/OlawoyeTaofeek/Orqestra"
+Documentation = "https://github.com/OlawoyeTaofeek/Orqestra/tree/main/docs"
+Changelog = "https://github.com/OlawoyeTaofeek/Orqestra/blob/main/CHANGELOG.md"
 Repository = "https://github.com/OlawoyeTaofeek/Orqestra"
 Issues = "https://github.com/OlawoyeTaofeek/Orqestra/issues"
 
 [project.optional-dependencies]
-# Providers that speak plain HTTP need nothing beyond the core dependencies. These extras exist so
-# `pip install "orqestra[groq]"` is a stable instruction, and gain real dependencies only if a provider needs one.
-openai = []
+# Model providers. Every provider speaks plain HTTP through httpx2, so `pip install orqestra` already reaches all of
+# them and these extras install nothing. They exist so `pip install "orqestra[anthropic]"` is a stable instruction
+# that keeps working if a provider ever needs a library of its own. One per provider that works today
+# (`oq.providers.provider_names()`); a provider gets its extra when its adapter is built.
+anthropic = []
+deepseek = []
+fireworks = []
+gemini = []
 groq = []
-together = []
+mistral = []
+moonshot = []
 ollama = []
-# Embeddings, images, video and speech through Hugging Face's own client (chat does not need this extra):
+openai = []
+openrouter = []
+qwen = []
+together = []
+xai = []
+# Chat works without it; embeddings, images, video and speech go through Hugging Face's own client:
 huggingface = ["huggingface_hub>=1.0", "numpy", "pillow"]
-# An extra is added when its feature exists, not before.
+
+# Session stores shared by workers on several machines:
+postgres = ["psycopg[binary]>=3.2", "psycopg-pool>=3.2"]
+redis = ["redis>=5"]
+
+# Vector databases: PLANNED, NOT BUILT. Orqestra has no vector store yet (Knowledge, ROADMAP Stage 6), so these
+# install nothing and enable nothing. They reserve the install names; each one gains its client library in the same
+# release that adds its store. A local SQLite vector store is planned to need no extra.
+pgvector = []
+qdrant = []
+chroma = []
+pinecone = []
+weaviate = []
+milvus = []
+lancedb = []
+faiss = []
+elasticsearch = []
+opensearch = []
+mongodb = []
+azure-search = []
+turbopuffer = []
+vespa = []
 
 # `uv sync` installs this group by default
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio", "respx", "ruff", "mypy", "types-PyYAML", "ipykernel", "python-dotenv"]
+dev = ["pytest>=8", "pytest-asyncio", "ruff", "mypy", "types-PyYAML", "ipykernel", "python-dotenv"]
 
 [tool.hatch.version]
 path = "src/orqestra/__init__.py"
@@ -58,9 +97,21 @@ path = "src/orqestra/__init__.py"
 packages = ["src/orqestra"]
 # Folders reserved for later stages (see ROADMAP.md). Remove a line here when its feature is built.
 exclude = [
-    "src/orqestra/agents",
     "src/orqestra/browser",
-    "src/orqestra/cli",
+    "src/orqestra/cli/commands/approvals.py",
+    "src/orqestra/cli/commands/config.py",
+    "src/orqestra/cli/commands/deploy.py",
+    "src/orqestra/cli/commands/doctor.py",
+    "src/orqestra/cli/commands/init.py",
+    "src/orqestra/cli/commands/login.py",
+    "src/orqestra/cli/commands/run.py",
+    "src/orqestra/cli/commands/runs.py",
+    "src/orqestra/cli/discovery.py",
+    "src/orqestra/cli/output.py",
+    "src/orqestra/cli/project.py",
+    "src/orqestra/cli/prompts.py",
+    "src/orqestra/cli/templates",
+    "src/orqestra/cli/tui",
     "src/orqestra/cloud",
     "src/orqestra/computer",
     "src/orqestra/config",
@@ -71,15 +122,16 @@ exclude = [
     "src/orqestra/gateway",
     "src/orqestra/guardrails",
     "src/orqestra/integrations",
-    "src/orqestra/mcp",
     "src/orqestra/memory",
-    "src/orqestra/observability",
+    "src/orqestra/observability/exporters/cloud.py",
     "src/orqestra/prompts",
     "src/orqestra/rag",
     "src/orqestra/runtime",
     "src/orqestra/sandbox",
     "src/orqestra/triggers",
-    "src/orqestra/ui",
+    "src/orqestra/ui/api",
+    "src/orqestra/ui/auth.py",
+    "src/orqestra/ui/playground",
     "src/orqestra/utils",
     "src/orqestra/llm/hosted",
     "src/orqestra/llm/providers/azure_openai",
@@ -96,6 +148,8 @@ exclude = ["src/orqestra/cli/templates/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# tests import shared helpers as `tests.…`, also when started as `pytest` rather than `python -m pytest`
+pythonpath = ["."]
 asyncio_mode = "auto"
 # our own code must not use a name that has moved
 filterwarnings = ["error:orqestra.* moved to:DeprecationWarning"]

@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-import httpx
+import httpx2
 
 import orqestra as oq
 
@@ -313,18 +313,18 @@ CASES = [
 ALIASES = {"google": "gemini", "dashscope": "qwen", "openai_responses": "openai", "openai_compat": "openai_style"}
 """Second names for a provider that is already a ``Case``."""
 
-Handler = Callable[[httpx.Request], httpx.Response]
+Handler = Callable[[httpx2.Request], httpx2.Response]
 
 
 class Server:
     """Plays the provider: answers each request with the next body and records what was sent."""
 
-    def __init__(self, *bodies: dict[str, Any] | str | httpx.Response | Exception) -> None:
+    def __init__(self, *bodies: dict[str, Any] | str | httpx2.Response | Exception) -> None:
         self.bodies = list(bodies)
         self.sent: list[dict[str, Any]] = []
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         self.sent.append(json.loads(request.content))
         body = self.bodies[min(len(self.sent), len(self.bodies)) - 1]
@@ -332,19 +332,19 @@ class Server:
         if isinstance(body, Exception):
             raise body
 
-        if isinstance(body, httpx.Response):
+        if isinstance(body, httpx2.Response):
             return body
 
         if isinstance(body, str):
-            return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+            return httpx2.Response(200, text=body, headers={"content-type": "text/event-stream"})
 
-        return httpx.Response(200, json=body)
+        return httpx2.Response(200, json=body)
 
 
 def client(case: Case, server: Server) -> oq.LLM:
     """An ``LLM`` whose only fake part is the network."""
     factory = oq.providers.get_provider_factory(case.name)
-    provider = factory(api_key="test-key-123", transport=httpx.MockTransport(server), **case.options)
+    provider = factory(api_key="test-key-123", transport=httpx2.MockTransport(server), **case.options)
 
     return oq.LLM(
         f"{case.name}:{case.model}",

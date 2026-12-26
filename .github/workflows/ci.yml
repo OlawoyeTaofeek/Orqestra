@@ -19,16 +19,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v9.0.0
         with:
           python-version: "3.11"
-      - run: uv sync --locked
+      # every extra, so types and tests cover the optional backends (Redis, Postgres, Hugging Face) too
+      - run: uv sync --locked --all-extras
       - name: Lint
-        run: uv run ruff check src/orqestra tests scripts examples
+        run: uv run ruff check src/orqestra tests scripts examples apps
       - name: Types
         run: uv run mypy --strict src/orqestra examples
       - name: Public API files are up to date
         run: uv run python scripts/sync_exports.py --check
+      - name: Layers (each package imports only the layers below it)
+        run: uv run python scripts/check_layers.py
 
   tests:
     name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
@@ -43,18 +46,19 @@ jobs:
             python: "3.12"
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v9.0.0
         with:
           python-version: ${{ matrix.python }}
-      - run: uv sync --locked
-      - run: uv run pytest -q -p no:cacheprovider
+      # every extra, so types and tests cover the optional backends (Redis, Postgres, Hugging Face) too
+      - run: uv sync --locked --all-extras
+      - run: uv run pytest -q -p no:cacheprovider tests apps/insight_desk/tests apps/market_entry/tests
 
   package:
     name: Build and install the package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v9.0.0
         with:
           python-version: "3.11"
       - run: uv build

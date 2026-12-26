@@ -50,6 +50,8 @@ from orqestra.core.messages import (
 )
 from orqestra.core.types import ChatRequest, ChatResponse, FinishReason
 from orqestra.core.usage import Usage
+from orqestra.core.types import ToolSpec
+from orqestra.llm.pricing import with_hosted_calls
 
 __all__ = [
     "build_request",
@@ -318,12 +320,42 @@ def _tool_output(message: ToolMessage, name: str) -> dict[str, Any]:
 # ------------------------------------------------------------------- parameters
 
 
+def _hosted_tool(tool: ToolSpec, body: dict[str, Any]) -> dict[str, Any]:
+    """An ``oq.hosted`` tool as OpenAI's own (Responses API, checked 2026-12-18)."""
+    kind = tool.provider_data["hosted"]
+    options: dict[str, Any] = dict(tool.provider_data.get("options") or {})
+
+    if kind == "web_search":
+        entry: dict[str, Any] = {"type": "web_search"}
+
+        if options.get("allowed_domains"):
+            entry["filters"] = {"allowed_domains": options["allowed_domains"]}
+
+        if options.get("country") or options.get("city"):
+            entry["user_location"] = {"type": "approximate", **{k: options[k] for k in ("country", "city") if options.get(k)}}
+
+        if options.get("max_uses"):
+            body["max_tool_calls"] = options["max_uses"]
+
+        return entry
+
+    if kind == "code_execution":
+        return {"type": "code_interpreter", "container": {"type": "auto"}}
+
+    if kind == "file_search":
+        return {"type": "file_search", **options}
+
+    raise UnsupportedFeatureError(f"OpenAI has no hosted {kind}.", features=[f"hosted_{kind}"], provider=_PROVIDER)
+
+
 def _apply_tools(request: ChatRequest, body: dict[str, Any]) -> None:
     if not request.tools:
         return
 
     body["tools"] = [
-        {
+        _hosted_tool(tool, body)
+        if tool.type == "builtin" and "hosted" in tool.provider_data
+        else {
             "type": "function",
             "name": tool.name,
             "description": tool.description,
@@ -443,6 +475,13 @@ def _deep_update(target: dict[str, Any], extra: Mapping[str, Any]) -> None:
 # ============================================================================
 # RESPONSE
 # ============================================================================
+
+
+def count_searches(data: Mapping[str, Any]) -> int:
+    """How many hosted web searches a response made (its ``web_search_call`` output items)."""
+    output = data.get("output")
+
+    return sum(1 for item in output if isinstance(item, Mapping) and item.get("type") == "web_search_call") if isinstance(output, list) else 0
 
 
 def usage_from_openai(raw: Mapping[str, Any] | None) -> Usage:
@@ -620,6 +659,6 @@ def parse_response(
         provider=name,
         message=AIMessage(content, tool_calls=calls, refusal=refusal),
         finish_reason=finish,
-        usage=usage_from_openai(data.get("usage")),
+        usage=with_hosted_calls(usage_from_openai(data.get("usage")), "openai", "web_search", count_searches(data)),
         provider_data=extra,
     )

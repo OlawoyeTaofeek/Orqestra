@@ -8,7 +8,7 @@ import json
 from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
 
-import httpx
+import httpx2
 import pytest
 from pydantic import BaseModel
 
@@ -39,16 +39,10 @@ from orqestra.core.messages import (
     ToolMessage,
 )
 from orqestra.core.types import ChatRequest, ToolSpec
-from orqestra.llm import (
-    GroqProvider,
-    OllamaProvider,
-    OpenAIChatProvider,
-    OpenAIStyleProvider,
-    TogetherProvider,
-)
+from orqestra.providers import GroqProvider, OllamaProvider, OpenAIChatProvider, OpenAIStyleProvider, TogetherProvider
 
 T = TypeVar("T")
-Handler = Callable[[httpx.Request], httpx.Response]
+Handler = Callable[[httpx2.Request], httpx2.Response]
 
 
 def run(coro: Coroutine[Any, Any, T]) -> T:
@@ -58,22 +52,22 @@ def run(coro: Coroutine[Any, Any, T]) -> T:
 def provider(handler: Handler, cls: type[OpenAIStyleProvider] = OllamaProvider, **kw: Any) -> OpenAIStyleProvider:
     kw.setdefault("api_key", "k")
 
-    return cls(transport=httpx.MockTransport(handler), **kw)
+    return cls(transport=httpx2.MockTransport(handler), **kw)
 
 
 def ok(message: dict[str, Any] | None = None, **extra: Any) -> Handler:
     body = {"id": "r1", "model": "m", "choices": [{"message": message or {"content": "hi"}, "finish_reason": "stop"}], **extra}
 
-    return lambda request: httpx.Response(200, json=body, headers={"x-request-id": "req-9"})
+    return lambda request: httpx2.Response(200, json=body, headers={"x-request-id": "req-9"})
 
 
 def capture() -> tuple[list[dict[str, Any]], Handler]:
     seen: list[dict[str, Any]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append({"body": json.loads(request.content), "url": str(request.url), "headers": dict(request.headers)})
 
-        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+        return httpx2.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
 
     return seen, handler
 
@@ -81,7 +75,7 @@ def capture() -> tuple[list[dict[str, Any]], Handler]:
 def sse(*chunks: Any) -> Handler:
     lines = [c if isinstance(c, str) else f"data: {json.dumps(c)}" for c in chunks]
 
-    return lambda request: httpx.Response(200, text="\n\n".join([*lines, "data: [DONE]"]) + "\n\n", headers={"content-type": "text/event-stream"})
+    return lambda request: httpx2.Response(200, text="\n\n".join([*lines, "data: [DONE]"]) + "\n\n", headers={"content-type": "text/event-stream"})
 
 
 def req(prompt: Any = "hi", **kw: Any) -> ChatRequest:
@@ -270,7 +264,7 @@ def test_refusal_and_finish_reasons() -> None:
     assert refused.refusal == "no" and refused.finish_reason == "refusal"
 
     body = {"choices": [{"message": {"content": "x"}, "finish_reason": "length"}]}
-    assert run(provider(lambda r: httpx.Response(200, json=body)).chat(req())).is_truncated
+    assert run(provider(lambda r: httpx2.Response(200, json=body)).chat(req())).is_truncated
 
 
 def test_list_content_is_flattened() -> None:
@@ -279,18 +273,18 @@ def test_list_content_is_flattened() -> None:
 
 def test_no_choices_is_an_invalid_response() -> None:
     with pytest.raises(InvalidResponseError):
-        run(provider(lambda r: httpx.Response(200, json={"choices": []})).chat(req()))
+        run(provider(lambda r: httpx2.Response(200, json={"choices": []})).chat(req()))
 
 
 def test_non_json_body_is_an_invalid_response() -> None:
     with pytest.raises(InvalidResponseError, match="not JSON"):
-        run(provider(lambda r: httpx.Response(200, text="<html>gateway</html>")).chat(req()))
+        run(provider(lambda r: httpx2.Response(200, text="<html>gateway</html>")).chat(req()))
 
 
 # --------------------------------------------------------------------- errors
 def test_http_errors_map_to_orqestra_errors() -> None:
     def failing(status: int, **kw: Any) -> Handler:
-        return lambda r: httpx.Response(status, json={"error": {"message": "nope", "type": "x"}}, **kw)
+        return lambda r: httpx2.Response(status, json={"error": {"message": "nope", "type": "x"}}, **kw)
 
     with pytest.raises(AuthenticationError):
         run(provider(failing(401)).chat(req()))
@@ -309,15 +303,15 @@ def test_http_errors_map_to_orqestra_errors() -> None:
 
 def test_plain_text_error_body() -> None:
     with pytest.raises(AuthenticationError, match="bad key"):
-        run(provider(lambda r: httpx.Response(401, text="bad key")).chat(req()))
+        run(provider(lambda r: httpx2.Response(401, text="bad key")).chat(req()))
 
 
 def test_network_failures_map_to_retryable_errors() -> None:
-    def timeout(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("slow", request=request)
+    def timeout(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("slow", request=request)
 
-    def refused(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused", request=request)
+    def refused(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused", request=request)
 
     with pytest.raises(ProviderTimeoutError) as slow:
         run(provider(timeout).chat(req()))
@@ -383,7 +377,7 @@ def test_reasoning_deltas() -> None:
 
 def test_error_before_first_event_is_a_provider_error() -> None:
     with pytest.raises(RateLimitError):
-        collect(lambda r: httpx.Response(429, json={"error": {"message": "slow"}}))
+        collect(lambda r: httpx2.Response(429, json={"error": {"message": "slow"}}))
 
 
 def test_error_frame_after_start_is_a_stream_interruption() -> None:
@@ -399,7 +393,7 @@ def test_a_stream_is_complete_with_either_done_or_a_finish_reason_and_broken_wit
     def body(*, reason: str | None, done: bool) -> Handler:
         chunk = {"choices": [{"delta": {"content": "par"}, "finish_reason": reason}]}
 
-        return lambda r: httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\n" + ("data: [DONE]\n\n" if done else ""))
+        return lambda r: httpx2.Response(200, text=f"data: {json.dumps(chunk)}\n\n" + ("data: [DONE]\n\n" if done else ""))
 
     assert isinstance(collect(body(reason=None, done=True))[-1], StreamEnd)
     assert isinstance(collect(body(reason="stop", done=False))[-1], StreamEnd)
@@ -412,9 +406,9 @@ def test_a_stream_is_complete_with_either_done_or_a_finish_reason_and_broken_wit
 
 def test_empty_stream_is_invalid() -> None:
     with pytest.raises(InvalidResponseError, match="empty stream"):
-        collect(lambda r: httpx.Response(200, text="data: [DONE]\n\n"))
+        collect(lambda r: httpx2.Response(200, text="data: [DONE]\n\n"))
 
 
 def test_malformed_event_is_invalid() -> None:
     with pytest.raises(InvalidResponseError):
-        collect(lambda r: httpx.Response(200, text="data: {broken\n\n"))
+        collect(lambda r: httpx2.Response(200, text="data: {broken\n\n"))

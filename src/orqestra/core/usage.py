@@ -36,6 +36,7 @@ This module imports only ``core.models``.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from datetime import date
 from typing import Any, Self
 
 from pydantic import Field, model_validator
@@ -102,6 +103,15 @@ class Usage(OrqestraModel):
     input_audio_tokens: int = Field(default=0, ge=0)
     output_audio_tokens: int = Field(default=0, ge=0)
     cost_usd: float | None = Field(default=None, ge=0)
+    #: Where the price behind ``cost_usd`` came from: ``"yours"``, ``"live"`` (the provider's price list),
+    #: ``"litellm"``, ``"catalog"`` (Orqestra's models.json), ``"provider"`` (reported on the response), or
+    #: ``"mixed"`` for a sum of usages priced from different sources. ``None`` when there is no cost.
+    price_source: str | None = None
+    #: When that price was last checked or fetched (the oldest one, for a sum). ``None`` for your own prices.
+    price_checked_on: date | None = None
+    #: Why ``cost_usd`` is ``None`` (a service tier, audio or cache writes with no known rate ...) or only an upper
+    #: bound. ``None`` when the cost is exact or there is nothing to say.
+    price_note: str | None = None
     provider_data: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")
@@ -147,6 +157,10 @@ class Usage(OrqestraModel):
         else:
             cost = (self.cost_usd or 0.0) + (other.cost_usd or 0.0)
 
+        sources = {u.price_source for u in (self, other) if u.price_source is not None}
+        checked = [u.price_checked_on for u in (self, other) if u.price_checked_on is not None]
+        notes = list(dict.fromkeys(part for u in (self, other) if u.price_note for part in u.price_note.split("; ")))
+
         return type(self)(
             input_tokens=self.input_tokens + other.input_tokens,
             output_tokens=self.output_tokens + other.output_tokens,
@@ -156,6 +170,9 @@ class Usage(OrqestraModel):
             input_audio_tokens=self.input_audio_tokens + other.input_audio_tokens,
             output_audio_tokens=self.output_audio_tokens + other.output_audio_tokens,
             cost_usd=cost,
+            price_source=None if not sources else (sources.pop() if len(sources) == 1 else "mixed"),
+            price_checked_on=min(checked) if checked else None,
+            price_note=None if not notes else (notes[0] if len(notes) == 1 else "; ".join(notes)),
         )
 
     def __radd__(self, other: object) -> Self:
@@ -294,12 +311,34 @@ def _from_gemini(raw: Mapping[str, Any]) -> dict[str, Any]:
     )
     output_tokens = _get(raw, "candidatesTokenCount", "candidates_token_count") + thoughts
 
+    # Audio is billed at its own rate: the per-modality details say how much of each count was audio. Cached audio
+    # is part of the cached count, so it is taken out of the audio input here.
+    prompt_audio = _modality(raw, "AUDIO", "promptTokensDetails", "prompt_tokens_details")
+    cached_audio = _modality(raw, "AUDIO", "cacheTokensDetails", "cache_tokens_details")
+
     return {
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "cached_input_tokens": _get(raw, "cachedContentTokenCount", "cached_content_token_count"),
         "reasoning_tokens": thoughts,
+        "input_audio_tokens": max(prompt_audio - cached_audio, 0),
+        "output_audio_tokens": _modality(raw, "AUDIO", "candidatesTokensDetails", "candidates_tokens_details"),
     }
+
+
+def _modality(raw: Mapping[str, Any], modality: str, *keys: str) -> int:
+    """Tokens of one ``modality`` in Gemini's per-modality lists (``[{"modality": "AUDIO", "tokenCount": 12}]``)."""
+    for key in keys:
+        details = raw.get(key)
+
+        if isinstance(details, list):
+            return sum(
+                _num(item.get("tokenCount", item.get("token_count")))
+                for item in details
+                if isinstance(item, Mapping) and str(item.get("modality", "")).upper() == modality
+            )
+
+    return 0
 
 
 def _from_bedrock(raw: Mapping[str, Any]) -> dict[str, Any]:
