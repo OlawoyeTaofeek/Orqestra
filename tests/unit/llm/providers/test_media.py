@@ -188,3 +188,97 @@ def test_the_new_protocols_are_recognised() -> None:
 
     assert isinstance(hub, oq.protocols.EmbeddingProvider) and isinstance(hub, oq.protocols.ImageProvider)
     assert isinstance(hub, oq.protocols.VideoProvider) and isinstance(hub, oq.protocols.SpeechProvider) and isinstance(hub, oq.protocols.TranscriptionProvider)
+
+
+class _PricedEmbeddings:
+    """An embeddings provider that reports token counts (and optionally its own cost)."""
+
+    supports_embeddings = True
+
+    def __init__(self, tokens: int, cost: float | None = None) -> None:
+        self.tokens, self.cost = tokens, cost
+
+    async def embed(self, request: oq.types.EmbeddingRequest) -> oq.types.EmbeddingResponse:
+        texts = [request.input] if isinstance(request.input, str) else list(request.input)
+        usage = oq.types.Usage(input_tokens=self.tokens, total_tokens=self.tokens, cost_usd=self.cost)
+        return oq.types.EmbeddingResponse(embeddings=[[0.0] for _ in texts], model=request.model, provider="openai", usage=usage)
+
+
+@pytest.mark.parametrize(
+    ("model", "tokens", "own_cost", "expected"),
+    [
+        ("text-embedding-3-small", 1_000_000, None, 0.02),  # the catalog's $0.02 per million tokens
+        ("text-embedding-3-small", 0, None, None),  # no token count: unknown, not zero
+        ("text-embedding-3-small", 500, 0.5, 0.5),  # the provider's own figure wins
+        ("not-in-the-catalog", 1000, None, None),  # unpriced: unknown
+    ],
+)
+def test_embedding_cost_comes_from_the_catalog_unit_price(model: str, tokens: int, own_cost: float | None, expected: float | None) -> None:
+    from orqestra.llm.media import _priced
+
+    response = asyncio.run(_PricedEmbeddings(tokens, own_cost).embed(oq.types.EmbeddingRequest(input=["a"], model=model)))
+    priced = _priced(response, "openai", model)
+    assert priced.usage.cost_usd == pytest.approx(expected) if expected is not None else priced.usage.cost_usd is None
+    if expected is not None and own_cost is None:
+        assert priced.usage.price_source == "catalog" and priced.usage.price_checked_on is not None
+
+
+class _Flaky:
+    """An embeddings provider whose first ``failures`` calls raise ``error``."""
+
+    supports_embeddings = True
+    name = "flaky"
+
+    def __init__(self, failures: int, error: Exception) -> None:
+        self.failures, self.error, self.calls = failures, error, 0
+
+    async def embed(self, request: oq.types.EmbeddingRequest) -> oq.types.EmbeddingResponse:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise self.error
+        return oq.types.EmbeddingResponse(embeddings=[[1.0]], model=request.model, provider="flaky")
+
+
+def _flaky(monkeypatch: pytest.MonkeyPatch, failures: int, error: Exception) -> _Flaky:
+    provider = _Flaky(failures, error)
+    oq.media.register_media_provider("flaky", lambda: provider, replace=True)
+    monkeypatch.setattr("orqestra.llm.media._instances", {})
+    return provider
+
+
+FAST = oq.Retry(max_attempts=3, initial_delay=0.0, max_delay=0.0, jitter=False)
+
+
+def test_a_dropped_connection_while_embedding_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from orqestra.core.errors import ProviderConnectionError
+
+    provider = _flaky(monkeypatch, 1, ProviderConnectionError("All connection attempts failed", provider="flaky"))
+    try:
+        response = oq.media.embed("flaky:m", retry=FAST).invoke("text")
+    finally:
+        oq.media.unregister_media_provider("flaky")
+    assert response.embeddings == [[1.0]] and provider.calls == 2
+
+
+def test_a_bad_key_while_embedding_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from orqestra.core.errors import AuthenticationError
+
+    provider = _flaky(monkeypatch, 5, AuthenticationError("bad key", provider="flaky"))
+    try:
+        with pytest.raises(AuthenticationError):
+            oq.media.embed("flaky:m", retry=FAST).invoke("text")
+    finally:
+        oq.media.unregister_media_provider("flaky")
+    assert provider.calls == 1
+
+
+def test_embedding_retries_end_with_retry_exhausted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from orqestra.core.errors import ProviderConnectionError, RetryExhaustedError
+
+    provider = _flaky(monkeypatch, 9, ProviderConnectionError("down", provider="flaky"))
+    try:
+        with pytest.raises(RetryExhaustedError) as caught:
+            oq.media.embed("flaky:m", retry=FAST).invoke("text")
+    finally:
+        oq.media.unregister_media_provider("flaky")
+    assert provider.calls == 3 and caught.value.attempts == 3

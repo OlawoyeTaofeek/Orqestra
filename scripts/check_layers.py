@@ -31,6 +31,7 @@ LAYERS: dict[str, frozenset[str]] = {
     "tools": frozenset({"core", "llm"}),
     "mcp": frozenset({"core", "llm", "tools"}),
     "toolkit": frozenset({"core", "llm", "tools"}),
+    "chains": frozenset({"core", "llm"}),
     "knowledge": frozenset({"core", "llm", "tools", "storage", "toolkit"}),
     "agents": frozenset({"core", "llm", "tools", "hosted", "storage"}),
     "observability": frozenset({"core", "llm"}),

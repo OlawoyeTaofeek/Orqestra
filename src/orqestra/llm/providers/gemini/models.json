@@ -51,7 +51,7 @@
         "json_mode": true,
         "parallel_tools": true,
         "reasoning": true,
-        "temperature": true,
+        "temperature": false,
         "prompt_caching": true
       },
       "reasoning_efforts": [
@@ -65,7 +65,7 @@
         "output": 3.75,
         "cached_input": 0.075
       },
-      "notes": "Previous-generation Flash. From 2027-01-01 the price is 1.50 input, 7.50 output, 0.15 cached. Default thinking level medium."
+      "notes": "Previous-generation Flash. From 2027-01-01 the price is 1.50 input, 7.50 output, 0.15 cached. Default thinking level medium. temperature, top_p and top_k are deprecated for this model (Google ignores in-range values and rejects top_k): https://aistudio.google.com/docs/whats-new-gemini-3.6, read 2026-12-28."
     },
     "gemini-3.5-flash-lite": {
       "name": "Gemini 3.5 Flash-Lite",
@@ -82,7 +82,7 @@
         "json_mode": true,
         "parallel_tools": true,
         "reasoning": true,
-        "temperature": true,
+        "temperature": false,
         "prompt_caching": true
       },
       "reasoning_efforts": [
@@ -96,7 +96,7 @@
         "output": 2.5,
         "cached_input": 0.03
       },
-      "notes": "Default thinking level minimal."
+      "notes": "Default thinking level minimal. temperature, top_p and top_k are deprecated for this model (Google ignores in-range values and rejects top_k): https://aistudio.google.com/docs/whats-new-gemini-3.6, read 2026-12-28. Requests for gemini-2.5-flash are routed to this model from 2026-12-01."
     },
     "gemini-3.1-flash-lite": {
       "name": "Gemini 3.1 Flash-Lite",

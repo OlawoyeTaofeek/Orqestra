@@ -70,6 +70,8 @@ redis = ["redis>=5"]
 
 # Knowledge (oq.knowledge). The in-memory and SQLite vector stores, text, Markdown, HTML, CSV and JSON need nothing.
 pdf = ["pypdf>=5"]
+# Text inside images and scanned PDFs: load_pdf(..., ocr="rapidocr"). The models ship in the package (offline).
+ocr = ["rapidocr-onnxruntime>=1.4", "pillow"]
 qdrant = ["qdrant-client>=1.20"]
 chroma = ["chromadb>=1.0"]
 faiss = ["faiss-cpu>=1.9", "numpy"]

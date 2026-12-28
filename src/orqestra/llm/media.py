@@ -41,7 +41,8 @@ from orqestra.core.protocols import (
     TranscriptionProvider,
     VideoProvider,
 )
-from orqestra.core.settings import parse_model_ref
+from orqestra.core.context import RunContext, current_run_context
+from orqestra.core.settings import RetrySettings, get_settings, parse_model_ref
 from orqestra.core.types import EmbeddingRequest, EmbeddingResponse
 from orqestra.llm.streaming import run_sync
 
@@ -114,7 +115,9 @@ def _provider_for(model: str, kind: str, protocol: type, method: str) -> tuple[A
 
                 factory = OpenAIChatProvider
 
-            if kind != "embeddings" or not getattr(factory, "supports_embeddings", False):  # refuse before building (and before needing a key)
+            if kind != "embeddings" or not getattr(
+                factory, "supports_embeddings", False
+            ):  # refuse before building (and before needing a key)
                 raise UnsupportedFeatureError(
                     f"{ref.provider} does not offer {kind} through Orqestra. Media providers: {', '.join(media_provider_names()) or 'none'}.",
                     features=[kind],
@@ -160,9 +163,18 @@ class _MediaModel(Generic[R]):
 
 
 class Embedder(_MediaModel[EmbeddingResponse]):
-    """Text to vectors. ``ainvoke("text")`` or ``ainvoke(["a", "b"])``; vectors come back in input order."""
+    """Text to vectors. ``ainvoke("text")`` or ``ainvoke(["a", "b"])``; vectors come back in input order.
+
+    A dropped connection, a timeout, a rate limit or a 5xx is retried as chat calls are: with ``retry=``
+    (``Retry(max_attempts=...)``), else ``llm.retry`` from the settings. When every attempt fails,
+    ``RetryExhaustedError`` is raised, with the last failure as ``last_error``.
+    """
 
     kind = "embeddings"
+
+    def __init__(self, model: str, *, retry: RetrySettings | None = None, **options: Any) -> None:
+        super().__init__(model, **options)
+        self.retry = retry
 
     async def ainvoke(self, value: str | list[str] | EmbeddingRequest, **overrides: Any) -> EmbeddingResponse:
         provider, model = _provider_for(self.model, "embeddings", EmbeddingProvider, "embed")
@@ -172,7 +184,49 @@ class Embedder(_MediaModel[EmbeddingResponse]):
         else:
             request = EmbeddingRequest(input=value, model=model, **{**self.options, **overrides})
 
-        return await provider.embed(request)  # type: ignore[no-any-return]
+        from orqestra.llm.retry import run_with_retry
+
+        name = parse_model_ref(self.model).provider.lower()
+        policy = self.retry if self.retry is not None else get_settings().llm.retry
+        outcome = await run_with_retry(
+            lambda: provider.embed(request),
+            policy=policy,
+            ctx=current_run_context() or RunContext(),
+            provider=name,
+            model=request.model or model,
+        )
+        response: EmbeddingResponse = outcome.value
+
+        return _priced(response, name, request.model or model)
+
+
+def _priced(response: EmbeddingResponse, provider: str, model: str) -> EmbeddingResponse:
+    """Fill in the cost of an embedding call from the catalog's per-million-token price, when the provider did not.
+
+    A model the catalog does not price, a price quoted as a minimum ("$0.02+"), or a response without token counts
+    keeps ``cost_usd=None`` (unknown, never zero).
+    """
+    usage = response.usage
+
+    if usage.cost_usd is not None or not usage.input_tokens:
+        return response
+
+    from orqestra.llm.capabilities import get_catalog
+
+    catalog = get_catalog(provider)
+    price = catalog.unit_price(model) if catalog is not None else None
+
+    if price is None or price.unit != "million_tokens" or price.minimum:
+        return response
+
+    priced = usage.model_copy(
+        update={
+            "cost_usd": usage.input_tokens * price.amount / 1_000_000,
+            "price_source": "catalog",
+            "price_checked_on": catalog.verified_on if catalog else None,
+        }
+    )
+    return response.model_copy(update={"usage": priced})
 
 
 class ImageGenerator(_MediaModel[ImageResponse]):
@@ -182,7 +236,9 @@ class ImageGenerator(_MediaModel[ImageResponse]):
 
     async def ainvoke(self, value: str | ImageRequest, **overrides: Any) -> ImageResponse:
         provider, model = _provider_for(self.model, "images", ImageProvider, "generate_image")
-        request = value if isinstance(value, ImageRequest) else ImageRequest(prompt=value, model=model, **{**self.options, **overrides})
+        request = (
+            value if isinstance(value, ImageRequest) else ImageRequest(prompt=value, model=model, **{**self.options, **overrides})
+        )
 
         return await provider.generate_image(request if request.model else request.model_copy(update={"model": model}))  # type: ignore[no-any-return]
 
@@ -194,7 +250,9 @@ class VideoGenerator(_MediaModel[VideoResponse]):
 
     async def ainvoke(self, value: str | VideoRequest, **overrides: Any) -> VideoResponse:
         provider, model = _provider_for(self.model, "video", VideoProvider, "generate_video")
-        request = value if isinstance(value, VideoRequest) else VideoRequest(prompt=value, model=model, **{**self.options, **overrides})
+        request = (
+            value if isinstance(value, VideoRequest) else VideoRequest(prompt=value, model=model, **{**self.options, **overrides})
+        )
 
         return await provider.generate_video(request if request.model else request.model_copy(update={"model": model}))  # type: ignore[no-any-return]
 
@@ -206,7 +264,9 @@ class Speaker(_MediaModel[SpeechResponse]):
 
     async def ainvoke(self, value: str | SpeechRequest, **overrides: Any) -> SpeechResponse:
         provider, model = _provider_for(self.model, "speech", SpeechProvider, "speak")
-        request = value if isinstance(value, SpeechRequest) else SpeechRequest(text=value, model=model, **{**self.options, **overrides})
+        request = (
+            value if isinstance(value, SpeechRequest) else SpeechRequest(text=value, model=model, **{**self.options, **overrides})
+        )
 
         return await provider.speak(request if request.model else request.model_copy(update={"model": model}))  # type: ignore[no-any-return]
 
@@ -218,7 +278,11 @@ class Transcriber(_MediaModel[TranscriptionResponse]):
 
     async def ainvoke(self, value: bytes | str | Path | TranscriptionRequest, **overrides: Any) -> TranscriptionResponse:
         provider, model = _provider_for(self.model, "transcription", TranscriptionProvider, "transcribe")
-        request = value if isinstance(value, TranscriptionRequest) else TranscriptionRequest(audio=value, model=model, **{**self.options, **overrides})
+        request = (
+            value
+            if isinstance(value, TranscriptionRequest)
+            else TranscriptionRequest(audio=value, model=model, **{**self.options, **overrides})
+        )
 
         return await provider.transcribe(request if request.model else request.model_copy(update={"model": model}))  # type: ignore[no-any-return]
 

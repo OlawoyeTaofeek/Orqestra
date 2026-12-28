@@ -144,6 +144,8 @@ __all__ = [
     "ToolOutcomeChecked",
     "ToolUndone",
     "HandoffOccurred",
+    "ChainCompleted",
+    "ChainStepCompleted",
     "KnowledgeIndexed",
     "KnowledgeSearched",
     "ToolRequested",
@@ -1363,6 +1365,36 @@ class KnowledgeSearched(Event):
     _summary_fields: ClassVar[tuple[str, ...]] = ("knowledge", "mode", "k")
 
 
+class ChainStepCompleted(Event):
+    """One step of a chain finished (or failed): which step, how long it took, and the error if it failed.
+
+    Inputs and outputs are not in the event (they may hold personal data); the model calls and searches a step makes
+    emit their own events.
+    """
+
+    type: Literal["chain.step"] = "chain.step"
+    chain: str
+    step: str
+    index: int = Field(ge=0)
+    ok: bool = True
+    error: str | None = None
+    duration_ms: float | None = Field(default=None, ge=0)
+    _summary_fields: ClassVar[tuple[str, ...]] = ("chain", "step", "ok")
+
+
+class ChainCompleted(Event):
+    """A chain finished one input: how many steps ran, whether it succeeded, how long it took."""
+
+    type: Literal["chain.completed"] = "chain.completed"
+    chain: str
+    steps: int = Field(ge=0)
+    ok: bool = True
+    error: str | None = None
+    streamed: bool = False
+    duration_ms: float | None = Field(default=None, ge=0)
+    _summary_fields: ClassVar[tuple[str, ...]] = ("chain", "steps", "ok")
+
+
 class CustomEvent(Event):
     """An application-defined event. ``name`` identifies it; ``data`` is JSON-safe payload."""
 
@@ -1419,6 +1451,8 @@ AnyEvent = Annotated[
     | LLMContent
     | KnowledgeIndexed
     | KnowledgeSearched
+    | ChainStepCompleted
+    | ChainCompleted
     | CustomEvent
     | UnknownEvent,
     Field(discriminator="type"),

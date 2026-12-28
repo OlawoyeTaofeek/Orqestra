@@ -48,6 +48,7 @@ PUBLIC: dict[str, tuple[str, list[str]]] = {
 }
 PACKAGES = {  # public as they are: their own __init__ lists the names
     "agents": "Agents, teams of agents (handoffs, agents as tools), sessions and history.",
+    "chains": "Chains and prompt templates: a template, a model, a parser, a search or a function joined with >>.",
     "mcp": "Model Context Protocol: any MCP server's tools in an agent.",
     "tools": "Tools, the tool loop, permission rules and tool schemas.",
     "toolkit": "Ready-made tools: web search, pages, Wikipedia, arXiv, files, data, time, arithmetic, HTTP APIs, bundles.",

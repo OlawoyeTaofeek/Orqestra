@@ -374,6 +374,15 @@ def test_gemini_3_8_flash_refuses_sampling_parameters() -> None:
         wire_of(user("x"), temperature=0.2)
 
 
+@pytest.mark.parametrize("model", ["gemini-3.5-flash-lite", "gemini-3.6-flash"])
+@pytest.mark.parametrize("option", [{"temperature": 0}, {"top_p": 0.9}, {"top_k": 20}])
+def test_models_with_deprecated_sampling_refuse_it_rather_than_have_it_ignored(model: str, option: dict[str, Any]) -> None:
+    # Google ignores in-range temperature / top_p on these models without a warning, and rejects top_k
+    with pytest.raises(UnsupportedParameterError, match="Remove"):
+        wire_of(user("x"), model=model, **option)
+    assert "temperature" not in config_of(user("x"), model=model)
+
+
 def test_more_than_five_stop_sequences_are_refused() -> None:
     with pytest.raises(UnsupportedParameterError):
         wire_of(user("x"), stop=list("abcdef"))

@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -19,7 +19,18 @@ from typing import Any
 from orqestra.core.blocks import Citation
 from orqestra.knowledge.filters import Scalar
 
-__all__ = ["RESERVED", "Chunk", "Document", "Hit", "check_metadata", "chunk_id", "content_hash", "document_id", "document_key"]
+__all__ = [
+    "RESERVED",
+    "Chunk",
+    "Document",
+    "Hit",
+    "check_metadata",
+    "chunk_id",
+    "content_hash",
+    "document_id",
+    "document_key",
+    "format_hits",
+]
 
 #: Metadata keys Orqestra writes on every chunk. Your own keys may not start with ``_``.
 RESERVED = {
@@ -87,7 +98,9 @@ def chunk_id(document: str, index: int) -> str:
 
 def content_hash(text: str, metadata: Mapping[str, Any], splitter: str) -> str:
     """Changes when the text, the metadata or the way it is split changes: then the document is indexed again."""
-    payload = json.dumps({"text": text, "metadata": dict(sorted(metadata.items())), "split": splitter}, sort_keys=True, default=str)
+    payload = json.dumps(
+        {"text": text, "metadata": dict(sorted(metadata.items())), "split": splitter}, sort_keys=True, default=str
+    )
 
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
@@ -154,13 +167,15 @@ class Chunk:
     def to_payload(self, *, content_hash: str = "") -> dict[str, Scalar]:
         """The metadata stored in the vector store: your keys plus Orqestra's (``_document``, ``_source`` ...)."""
         payload: dict[str, Scalar] = dict(self.metadata)
-        payload.update({
-            RESERVED["document"]: self.document_id,
-            RESERVED["source"]: self.source,
-            RESERVED["chunk"]: self.index,
-            RESERVED["start"]: self.start,
-            RESERVED["end"]: self.end,
-        })
+        payload.update(
+            {
+                RESERVED["document"]: self.document_id,
+                RESERVED["source"]: self.source,
+                RESERVED["chunk"]: self.index,
+                RESERVED["start"]: self.start,
+                RESERVED["end"]: self.end,
+            }
+        )
 
         if self.title:
             payload[RESERVED["title"]] = self.title
@@ -253,3 +268,24 @@ class Hit:
         preview = self.chunk.text[:60].replace("\n", " ")
 
         return f"Hit(rank={self.rank}, score={self.score:.4f}, source={self.chunk.source!r}, text={preview!r})"
+
+
+def format_hits(hits: Iterable[Hit], *, max_chars: int | None = None, separator: str = "\n\n") -> str:
+    """Search hits as numbered passages for a prompt, so the model can cite them as [1], [2]::
+
+        [1] Mixed Precision Training, page 3
+        <the passage>
+
+    The label is the document's title (else its source), then its section and page when known. ``max_chars`` cuts
+    each passage. Use it in a chain: ``retriever >> fn(format_hits)``.
+    """
+    blocks = []
+
+    for number, hit in enumerate(hits, start=1):
+        chunk = hit.chunk
+        label = chunk.title or chunk.source.rsplit("/", 1)[-1] or chunk.source
+        details = [label, *([chunk.section] if chunk.section else []), *([f"page {chunk.page}"] if chunk.page else [])]
+        text = chunk.text if max_chars is None or len(chunk.text) <= max_chars else chunk.text[:max_chars].rstrip() + " ..."
+        blocks.append(f"[{number}] {', '.join(details)}\n{text.strip()}")
+
+    return separator.join(blocks)

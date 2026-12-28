@@ -38,7 +38,7 @@ Change `"openai:gpt-4o-mini"` to `"gemini:gemini-3.5-flash-lite"`, `"anthropic:c
      [18. Guardrails and hooks](#18-guardrails-and-hooks) · [19. Runs that wait for a person](#19-runs-that-wait-for-a-person-and-survive-a-crash)
    - [20. Watching and tracing](#20-watching-a-run-and-keeping-traces) · [21. Media](#21-embeddings-images-speech-and-video) ·
      [22. Testing](#22-testing-without-a-network-a-key-or-a-bill) · [23. Async](#23-async-code) ·
-     [24. Knowledge](#24-knowledge-search-your-own-documents)
+     [24. Knowledge](#24-knowledge-search-your-own-documents) · [25. Chains and templates](#25-chains-and-prompt-templates)
 5. [Planned: designed but not built yet](#planned-designed-but-not-built-yet)
 6. [Built for Africa](#built-for-africa-usable-worldwide)
 7. [Learn more](#learn-more) · [Develop](#develop) · [Licence](#licence)
@@ -91,7 +91,8 @@ built with known gaps; "Planned" means designed but not in the package yet: impo
 | Live console view, stored traces, OTLP export, local trace UI, `orqestra` CLI | **Built** | OTLP payload tested offline, not yet against LangSmith, Arize or Phoenix |
 | Embeddings, images, speech, transcription, video | **Partial** | embeddings through OpenAI, Mistral, Together, Fireworks, Qwen, Ollama and Hugging Face; the other kinds through Hugging Face only. A knowledge base's embedding calls count in budgets and traces; direct `oq.embed` calls do not yet |
 | Testing without network (`FakeProvider`) | **Built** | record and replay is planned |
-| Chains (`>>`), flows (graphs) | **Planned** | [see below](#chains-and-flows) |
+| Chains (`>>`) and prompt templates | **Built** | [section 25](#25-chains-and-prompt-templates); not yet built on flows (no branches, loops or resume) |
+| Flows (graphs) | **Planned** | [see below](#flows) |
 | Knowledge (RAG): loaders, splitters (text, Markdown, 31 code languages, tokens, semantic), embeddings, five vector stores, dense, keyword and hybrid search, search as a tool | **Built** | Qdrant and Chroma tested against real servers (Docker, `chroma run`), not yet against Qdrant Cloud or Chroma Cloud; rerankers are planned |
 | Long-term memory | **Planned** | [see below](#long-term-memory-and-rerankers) |
 | Evaluations and datasets, versioned prompts | **Planned** | [see below](#evaluations-datasets-and-prompts) |
@@ -999,6 +1000,53 @@ print(result.output, [c.title for c in result.citations])
 
 The full guide, with every store and option: [docs/guides/knowledge.md](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/guides/knowledge.md).
 
+### 25. Chains and prompt templates
+
+A **chain** joins steps with `>>`, each step's output becoming the next one's input: a template, a model, a parser,
+a knowledge base, an agent, or your own function. Chains live in `orqestra.chains` (also `oq.chains`).
+
+```python
+from pydantic import BaseModel
+from orqestra.chains import fn, parallel, parse, passthrough, template
+
+summarise = template(system="You summarise for busy managers.", user="Summarise:\n{text}") >> llm >> parse()
+summarise.invoke({"text": report})                    # the summary, as text
+
+class Summary(BaseModel):
+    title: str
+    points: list[str]
+
+structured = template("Summarise:\n{text}") >> llm >> parse(Summary)   # the model is asked for a Summary
+structured.invoke({"text": report}).points
+
+# RAG over your documents, with citations
+answer = (
+    parallel(context=kb.retriever(k=4) >> fn(oq.knowledge.format_hits), question=passthrough())
+    >> template(system="Answer only from the numbered context and cite it like [1].",
+                user="Context:\n{context}\n\nQuestion: {question}")
+    >> llm
+    >> parse()
+)
+answer.invoke("How long do refunds take?")
+for text in answer.stream("How long do refunds take?"):   # the model's text as it is written
+    print(text, end="")
+```
+
+- **Templates.** `{name}` placeholders, `{{` and `}}` for literal braces, `partial(...)` for values fixed in advance,
+  `placeholder("history")` for a list of chat messages. A malformed placeholder (such as a JSON example written with
+  single braces) is refused when the template is created; a missing value names what is missing. Values are inserted
+  as they are, so text from a user or a document never becomes another placeholder.
+- **Running.** `invoke` / `ainvoke`, `batch` / `abatch` (with `max_concurrency` and `return_exceptions`), `stream` /
+  `astream`. `step(llm, temperature=0)` or `step(kb, k=4)` sets options on a step.
+- **Production behaviour.** A chain runs in the active run context, so one `Budget` covers every model call in it;
+  each step emits a `chain.step` trace event; a failing step raises its own error, with a note naming the step.
+
+Chains are not yet flows: there are no branches, loops, human steps or resuming after a crash (see
+[Flows](#flows)). The [chains notebook](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/examples/notebooks/chains_tutorial.ipynb)
+explains every piece and builds a RAG over a PDF with a local and two cloud models; a
+[second notebook](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/examples/notebooks/chains_vs_langchain.ipynb)
+builds the same RAG with LangChain and compares them. Guide: [docs/guides/chains.md](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/guides/chains.md).
+
 ---
 
 ## Planned: designed but not built yet
@@ -1008,20 +1056,7 @@ yet**. Importing them fails. The code below shows the intended API, so you can s
 marked `(?)` are not final and anything here may change. The full designs are in the
 [roadmap](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/ROADMAP.md) and the design documents linked below.
 
-### Chains and flows
-
-**Chains** join steps with `>>`: a template, a model, a parser. A chain will be traced, budgeted and retried like
-everything else. ([design](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/CHAINS_USAGE.md))
-
-```python
-# PLANNED - not available yet
-summarise = (
-    oq.template(system="You summarise documents for busy managers.", user="Summarise:\n{text}")   # (?)
-    >> llm
-    >> oq.parse(Summary)                                                                            # (?)
-)
-summary = summarise.invoke({"text": report})
-```
+### Flows
 
 **Flows** are typed graphs: branches, loops, parallel work, a `map` step that fans out over a list, and a human step
 that pauses the flow. The same flow will be writable in Python and in YAML, exportable as a diagram, and replayable
@@ -1032,7 +1067,7 @@ need a graph.
 
 **Long-term memory** (facts about a user, past episodes, what worked) will be separate from sessions, with `remember`
 and `recall` tools that can require approval, built on the knowledge base above. **Rerankers** (Cohere, Jina, a local
-cross-encoder), query rewriting, OCR for scanned PDFs, Word documents, knowledge bases in `llm.yml`, and stores for
+cross-encoder), query rewriting, layout-aware PDF parsing (tables, formulas, figures), Word documents, knowledge bases in `llm.yml`, and stores for
 pgvector and Pinecone are planned for the knowledge base.
 
 ### Evaluations, datasets and prompts
@@ -1101,6 +1136,7 @@ These needs shape every part of Orqestra, not an add-on at the end:
 | [Insight Desk app](https://github.com/OlawoyeTaofeek/Orqestra/tree/main/apps/insight_desk) | three agents answer questions from real data, compute in Docker, wait for approval and keep every trace; Streamlit UI |
 | [Notebook](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/notebooks/orqestra_learn.ipynb) | 24 lessons, from a first call to a full shop assistant |
 | [Providers](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/providers.md) | every provider, its key, its status, and where prices come from |
+| [Chains guide](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/guides/chains.md) | templates, `>>`, parsing, streaming, batches, budgets, and RAG with a knowledge base |
 | [Agents guide](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/guides/agents.md) | agents, sessions, teams, MCP, limits, traces and durable runs in depth |
 | [Toolkit guide](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/guides/toolkit.md) | every ready-made tool, search backends, bundles, hosted tools and the sandbox |
 | [Money safety](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/guides/money_safety.md) | payments that never happen twice, and spending limits that hold |

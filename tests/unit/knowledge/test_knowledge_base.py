@@ -609,3 +609,108 @@ async def test_embedded_dataclass_holds_vectors_and_usage() -> None:
 
 def test_pdf_helper_round_trips() -> None:
     assert zlib.crc32(_pdf("x")) == zlib.crc32(_pdf("x"))  # deterministic bytes for the loader tests
+
+
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("half-precision \ufb02oating point", "half-precision floating point"),
+        ("\ufb01ne \ufb00ect e\ufb03cient ba\ufb04e", "fine ffect efficient baffle"),
+        ("memory in-\ncreases with batch size", "memory increases with batch size"),
+        ("Man-\ndarin and En-\nglish", "Mandarin and English"),
+        ("COVID-\n19 cases", "COVID-\n19 cases"),  # kept before a digit
+        ("Section-\nA", "Section-\nA"),  # kept before a capital
+        ("fp16-\nonly", "fp16-\nonly"),  # kept after a digit
+        ("  text  \n", "text"),
+    ],
+)
+def test_pdf_text_is_cleaned(raw: str, clean: str) -> None:
+    from orqestra.knowledge.pdf import _clean_pdf_text
+
+    assert _clean_pdf_text(raw) == clean
+
+
+def test_pdf_keeps_a_hyphen_the_document_uses_elsewhere() -> None:
+    from orqestra.knowledge.pdf import _clean_pdf_text, _pdf_compounds
+
+    pages = ["We train in half-precision and in-\ncrease speed.", "Stored in IEEE half-\nprecision, with hyper-\nparameters"]
+    compounds = _pdf_compounds(pages)
+    assert compounds == frozenset({"half-precision"})
+    assert _clean_pdf_text(pages[0], compounds) == "We train in half-precision and increase speed."
+    assert _clean_pdf_text(pages[1], compounds) == "Stored in IEEE half-precision, with hyperparameters"
+
+
+def _rich_pdf(*pages: str, password: str | None = None) -> bytes:
+    """A PDF with document information, roman page labels on the first page, and optionally a password."""
+    import io as _io
+
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.constants import PageLabelStyle
+
+    writer = PdfWriter()
+    for page in PdfReader(_io.BytesIO(_pdf(*pages))).pages:
+        writer.add_page(page)
+    writer.add_metadata({"/Title": "Field Guide", "/Author": "Ada Obi", "/Subject": "", "/Keywords": "lagos, markets",
+                         "/CreationDate": "D:20240115093000+01'00'"})
+    writer.set_page_label(0, 0, style=PageLabelStyle.LOWERCASE_ROMAN)
+    if len(pages) > 1:
+        writer.set_page_label(1, len(pages) - 1, style=PageLabelStyle.DECIMAL, start=1)
+    if password:
+        writer.encrypt(password, algorithm="RC4-128")
+    out = _io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_pdf_metadata_matches_what_the_pdf_says(tmp_path: Path) -> None:
+    (tmp_path / "guide.pdf").write_bytes(_rich_pdf("Preface text", "Chapter one text"))
+    first, second = load(tmp_path / "guide.pdf")
+
+    assert first.title == "Field Guide"
+    assert dict(first.metadata) == {
+        "title": "Field Guide", "author": "Ada Obi", "keywords": "lagos, markets",  # the empty subject is left out
+        "creationdate": "2024-01-15T09:30:00+01:00", "producer": first.metadata["producer"],
+        "total_pages": 2, "page": 1, "page_label": "i",
+    }
+    assert (second.metadata["page"], second.metadata["page_label"]) == (2, "1")
+
+
+def test_load_pdf_single_mode_and_bytes() -> None:
+    from orqestra.knowledge import load_pdf
+
+    [whole] = load_pdf(_rich_pdf("Page one", "Page two"), mode="single", pages_delimiter="\n---\n", source="guides/field.pdf")
+    assert whole.text == "Page one\n---\nPage two"
+    assert whole.source == "guides/field.pdf" and whole.id == "guides/field.pdf"
+    assert "page" not in whole.metadata and whole.metadata["total_pages"] == 2
+
+
+def test_load_pdf_password() -> None:
+    from orqestra.knowledge import load_pdf
+
+    locked = _rich_pdf("Secret page", password="s3cret")
+    assert [d.text for d in load_pdf(locked, password="s3cret")] == ["Secret page"]
+
+    with pytest.raises(DocumentLoadError, match="password=") as missing:
+        load_pdf(locked)
+    assert "password-protected" in str(missing.value)
+
+    with pytest.raises(DocumentLoadError, match="wrong"):
+        load_pdf(locked, password="guess")
+
+
+def test_load_pdf_options_are_checked_and_clean_can_be_off() -> None:
+    from orqestra.knowledge import load_pdf
+
+    with pytest.raises(ValueError, match="mode"):
+        load_pdf(_pdf("x"), mode="pages")  # type: ignore[arg-type]  # the runtime check, for untyped callers
+    with pytest.raises(ValueError, match="extraction"):
+        load_pdf(_pdf("x"), extraction="fancy")  # type: ignore[arg-type]
+    assert load_pdf(_pdf("Plain words"), extraction="layout")[0].text.strip() == "Plain words"
+    assert load_pdf(_pdf("Plain words"), clean=False, metadata={"team": "ops"})[0].metadata["team"] == "ops"
+
+
+def test_not_a_pdf_is_a_load_error() -> None:
+    from orqestra.knowledge import load_pdf
+
+    with pytest.raises(DocumentLoadError, match="not a readable PDF"):
+        load_pdf(b"this is not a pdf", source="fake.pdf")

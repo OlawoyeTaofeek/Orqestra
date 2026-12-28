@@ -7,6 +7,29 @@ every such change is listed here.
 ## [Unreleased]
 
 ### Added
+- **Chains and prompt templates (`orqestra.chains`, also `oq.chains`).** `template(...)` builds messages with
+  `{placeholders}` (literal braces as `{{ }}`; malformed placeholders refused when the template is created; missing
+  values named), `partial(...)`, and `placeholder(...)` slots for chat history. `>>` joins templates, models,
+  knowledge bases and retrievers, agents and functions into a `Chain`; `parse()` gives text, JSON or a Pydantic model
+  (sent to the provider as structured output when it follows a model); `fn`, `parallel`, `passthrough` and
+  `step(x, **options)` complete the set. Chains have `invoke`/`ainvoke`, `batch`/`abatch` (bounded concurrency,
+  `return_exceptions`) and `stream`/`astream`, run in the active run context (one budget for every call in the
+  chain), emit `ChainStepCompleted` and `ChainCompleted` events, and re-raise a step's own error with a note naming
+  the step. New error: `TemplateError`. Chains do not yet branch, loop or resume (that is flows, Stage 4.2).
+- **A complete PDF reader: `orqestra.knowledge.load_pdf` and `iter_pdf`.** Everything LangChain's `PyPDFLoader` has
+  (the same metadata keys, `password=`, `mode="single"` with `pages_delimiter=`, `extraction="layout"`, text from
+  images by OCR, lazy reading), plus: OCR that reads scanned PDFs (`ocr="rapidocr"`, new extra `orqestra[ocr]`,
+  offline; or any function from image bytes to text), running headers, footers and page numbers removed
+  (`strip_repeated=`), `section` and `section_starts` from the PDF's bookmarks (sections reach chunks and citations),
+  `pages=` for a subset, web addresses, and bytes. PDF pages from `load()` and `kb.add()` now carry `page_label`,
+  `total_pages`, the sections and the PDF's own `title`, `author`, `subject`, `keywords`, `creator`, `producer`,
+  `creationdate` and `moddate`; `page` still counts from 1. PDF text now has invisible characters (soft hyphens,
+  zero-width spaces) removed and repeated headers stripped, so re-adding an existing PDF re-embeds its pages once.
+- `orqestra.knowledge.format_hits(hits)`: search hits as numbered passages for a prompt, labelled with title, section
+  and page.
+- Embedding calls now carry their cost (`usage.cost_usd`, with `price_source` and `price_checked_on`), computed from
+  the catalog's per-million-token price, so `KnowledgeBase.add(...).cost_usd` reports what embedding cost. Unpriced
+  models still report `None`.
 - `QdrantStore.sync_client`: Qdrant's own synchronous `QdrantClient`, connected to the same server with the same key
   and timeout, for Qdrant-specific calls (`get_collection(...).points_count`, `scroll`, `count(exact=True)`).
   (`ChromaStore.client` is already chromadb's synchronous client.)
@@ -62,6 +85,18 @@ every such change is listed here.
   and idempotency stores.
 
 ### Fixed
+- Embedding calls were never retried: one dropped connection failed a whole `kb.add(...)` or search. They now retry
+  like chat calls (`llm.retry`, or `oq.media.embed(model, retry=Retry(...))`), with `RetryExhaustedError` when every
+  attempt fails.
+- An encrypted PDF with a password other than the empty one failed later with a confusing error: pypdf reports a
+  wrong password by its return value, which was not checked. It now says the PDF is password-protected and to pass
+  `password=` (or that the password is wrong).
+- PDF text: ligature characters (`ﬂ`, `ﬁ`, `ﬀ`, `ﬃ`, `ﬄ`) become plain letters, and words hyphenated across a line
+  break are joined, unless the hyphenated form appears elsewhere in the same PDF (so "half-\nprecision" stays
+  "half-precision"). Keyword search could not find such words before ("floating" was stored as "ﬂoating").
+- Gemini 3.5 Flash-Lite and 3.6 Flash now refuse `temperature`, `top_p` and `top_k` with `UnsupportedParameterError`,
+  as 3.8 Flash already did. Google has deprecated them for these models and ignores in-range values without a warning,
+  so a `temperature=0` was silently ignored. Their catalog entries now say `temperature: false`.
 - `KnowledgeBase.delete(source)` removes every document read from that source (all rows of a CSV, items of a JSON or
   JSON Lines file, pages of a PDF), for the current tenant only. Before, it matched nothing for files that load as
   several documents, and said nothing. Qdrant collections also get an index on `_source`, so this works under Qdrant

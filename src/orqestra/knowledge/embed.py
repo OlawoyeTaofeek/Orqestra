@@ -97,7 +97,8 @@ class ModelEmbedder:
         self.query_prefix = query_prefix
         self.document_prefix = document_prefix
         self.cache_size = cache_size
-        self._client = _ProviderEmbedder(model, **({"dimensions": dimensions} if dimensions else {}), **options)
+        settings: dict[str, Any] = {**({"dimensions": dimensions} if dimensions else {}), **options}
+        self._client = _ProviderEmbedder(model, **settings)
         self._cache: OrderedDict[str, list[float]] = OrderedDict()
 
     @property

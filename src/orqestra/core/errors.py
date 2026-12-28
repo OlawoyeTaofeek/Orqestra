@@ -173,6 +173,7 @@ __all__ = [
     "StorageError", "StorageConnectionError", "SessionConflictError", "SerializationError", "SchemaVersionError",
     "ExporterError",
     "KnowledgeError", "EmbeddingMismatchError", "UnsupportedFilterError", "DocumentLoadError",
+    "TemplateError",
     "MCPError", "MCPConnectionError", "MCPTimeoutError", "MCPProtocolError",
     "MCPAuthenticationError",
     # helpers
@@ -1832,6 +1833,21 @@ class ExporterError(OrqestraError):
 # =============================================================================
 # KNOWLEDGE
 # =============================================================================
+class TemplateError(OrqestraError, ValueError):
+    """A prompt template is malformed, or was filled without a value it needs. Raised before any model call.
+
+    ``missing`` names the variables that had no value; ``template`` names the template when it has a name.
+    """
+
+    code = "template_error"
+    default_message = "A prompt template could not be filled."
+
+    def __init__(self, message: str | None = None, *, missing: tuple[str, ...] = (), template: str = "") -> None:
+        super().__init__(message)
+        self.missing = missing
+        self.template = template
+
+
 class KnowledgeError(OrqestraError):
     """Base for knowledge base, vector store and document loader failures. ``knowledge`` names the knowledge base
     (or collection) and ``store`` the vector store ("sqlite", "qdrant" ...) when known. A vector database that cannot

@@ -24,7 +24,7 @@ The parts, each usable on its own:
 * ``F`` and dictionaries: metadata filters that every store runs the same way.
 * ``testing.check_vector_store``: the conformance kit every store passes.
 
-Not built yet (ROADMAP Stage 6): rerankers, query rewriting, OCR for scanned PDFs, Word documents, knowledge bases in
+Not built yet (ROADMAP Stage 6): rerankers, query rewriting, layout-aware PDF parsing, Word documents, knowledge bases in
 ``llm.yml``, and stores for pgvector, Pinecone, Weaviate and others (a plugin can add any of them today).
 """
 
@@ -35,10 +35,10 @@ from orqestra.knowledge import stores as stores
 from orqestra.knowledge.base import AddResult, KnowledgeBase, Retriever, SearchMode
 from orqestra.knowledge.embed import Embedded, Embedder, FunctionEmbedder, HashingEmbedder, ModelEmbedder
 from orqestra.knowledge.filters import F, Filter, FilterLike
-from orqestra.knowledge.load import aload_url, load, load_url
+from orqestra.knowledge.load import aload_url, iter_pdf, load, load_pdf, load_url
 from orqestra.knowledge.split import Piece, Splitter
 from orqestra.knowledge.stores import VectorStore, create_store, register_store
-from orqestra.knowledge.types import Chunk, Document, Hit
+from orqestra.knowledge.types import Chunk, Document, Hit, format_hits
 
 __all__ = [
     "AddResult",
@@ -61,7 +61,10 @@ __all__ = [
     "VectorStore",
     "aload_url",
     "create_store",
+    "format_hits",
+    "iter_pdf",
     "load",
+    "load_pdf",
     "load_url",
     "register_store",
     "split",

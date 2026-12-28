@@ -442,8 +442,8 @@ class Price(OrqestraModel):
 class UnitPrice(OrqestraModel):
     """A price per unit for models that are not billed by the token: images, video, speech.
 
-    Chat models use ``Price`` (per million tokens). This is only a record of what the provider
-    lists; Orqestra does not compute costs from it yet.
+    Chat models use ``Price`` (per million tokens). Orqestra computes the cost of embedding calls from a
+    ``million_tokens`` unit price; for the other units it is a record of what the provider lists.
 
     Attributes:
         amount: USD per ``unit``.

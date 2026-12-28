@@ -2,7 +2,8 @@
 
     from orqestra.knowledge import load, load_url
 
-    load("handbook.pdf")              # one Document per page, with metadata {"page": n}
+    load("handbook.pdf")              # one Document per page: page, page_label, total_pages, author, dates ...
+    load_pdf("locked.pdf", password="...", mode="single")   # every PDF option
     load("docs/")                     # every readable file in the folder and below
     load("prices.csv")                # one Document per row, with metadata {"row": n}
     await load_url("https://example.com/faq")
@@ -15,7 +16,7 @@ Kind                                      Becomes                               
 .csv .tsv                                 one document per row ("column: value" lines)        nothing
 .json                                     one per item of a top-level list, else one          nothing
 .jsonl .ndjson                            one per line                                        nothing
-.pdf                                      one per page                                        ``orqestra[pdf]``
+.pdf                                      one per page (``load_pdf`` for every option)        ``orqestra[pdf]``
 web address                               one (a PDF: one per page)                           nothing
 ========================================  ==================================================  =================
 
@@ -38,10 +39,11 @@ from pathlib import Path
 from typing import Any
 
 from orqestra.core.errors import DocumentLoadError
+from orqestra.knowledge.pdf import _pdf, iter_pdf, load_pdf
 from orqestra.knowledge.types import Document
 from orqestra.llm.streaming import run_sync
 
-__all__ = ["SUPPORTED_SUFFIXES", "aload_url", "load", "load_url", "read_path"]
+__all__ = ["SUPPORTED_SUFFIXES", "aload_url", "iter_pdf", "load", "load_pdf", "load_url", "read_path"]
 
 _SKIP_DIRS = {"__pycache__", "node_modules"}
 _TEXT = {".txt", ".text", ".log", ".md", ".markdown", ".mdx", ".rst"}
@@ -110,7 +112,13 @@ def _json(raw: bytes, source: str, name: str) -> list[Document]:
 
     if isinstance(data, list):
         return [
-            Document(_lines(item) if isinstance(item, Mapping) else _scalar(item), source=source, id=f"{source}#item={n}", title=name, metadata={"item": n})
+            Document(
+                _lines(item) if isinstance(item, Mapping) else _scalar(item),
+                source=source,
+                id=f"{source}#item={n}",
+                title=name,
+                metadata={"item": n},
+            )
             for n, item in enumerate(data, start=1)
             if item not in (None, "", {}, [])
         ]
@@ -130,36 +138,6 @@ def _jsonl(raw: bytes, source: str, name: str) -> list[Document]:
         item = json.loads(line)
         text = _lines(item) if isinstance(item, Mapping) else _scalar(item)
         documents.append(Document(text, source=source, id=f"{source}#line={number}", title=name, metadata={"line": number}))
-
-    return documents
-
-
-def _pdf(raw: bytes, source: str, name: str) -> list[Document]:
-    try:
-        from pypdf import PdfReader
-    except ImportError as exc:
-        raise DocumentLoadError(f"{source} is a PDF; reading PDFs needs pypdf. Install it with: pip install \"orqestra[pdf]\"", source=source) from exc
-
-    reader = PdfReader(io.BytesIO(raw))
-
-    if reader.is_encrypted:
-        try:
-            reader.decrypt("")
-        except Exception as exc:
-            raise DocumentLoadError(f"{source} is a password-protected PDF.", source=source, raw_error=exc) from exc
-
-    info = reader.metadata
-    title = str((info.get("/Title") if info is not None else None) or name)
-    documents = []
-
-    for number, page in enumerate(reader.pages, start=1):
-        text = (page.extract_text() or "").strip()
-
-        if text:
-            documents.append(Document(text, source=source, id=f"{source}#page={number}", title=title, metadata={"page": number}))
-
-    if not documents and reader.pages:
-        raise DocumentLoadError(f"{source} has no text layer (a scanned PDF); it needs OCR, which Orqestra does not do yet.", source=source)
 
     return documents
 
@@ -190,7 +168,10 @@ def _read_file(path: Path) -> list[Document]:
     reader = _READERS.get(path.suffix.lower())
 
     if reader is None:
-        raise DocumentLoadError(f"{path} is a {path.suffix or 'file without an ending'}; readable kinds: {', '.join(sorted(SUPPORTED_SUFFIXES))}.", source=str(path))
+        raise DocumentLoadError(
+            f"{path} is a {path.suffix or 'file without an ending'}; readable kinds: {', '.join(sorted(SUPPORTED_SUFFIXES))}.",
+            source=str(path),
+        )
 
     try:
         raw = path.read_bytes()
@@ -250,7 +231,9 @@ def load(path: str | os.PathLike[str], *, metadata: Mapping[str, Any] | None = N
     return read_path(path, metadata=metadata)[0]
 
 
-async def aload_url(url: str, *, max_bytes: int = 20_000_000, allow_private: bool = False, metadata: Mapping[str, Any] | None = None) -> list[Document]:
+async def aload_url(
+    url: str, *, max_bytes: int = 20_000_000, allow_private: bool = False, metadata: Mapping[str, Any] | None = None
+) -> list[Document]:
     """Documents from a web page: HTML cleaned to Markdown, a PDF one per page, text as it is.
 
     Args:
@@ -280,11 +263,35 @@ async def aload_url(url: str, *, max_bytes: int = 20_000_000, allow_private: boo
         raise DocumentLoadError(f"{page.url} is {kind}, which Orqestra cannot read as text.", source=page.url)
 
     if page.truncated:
-        raise DocumentLoadError(f"{page.url} is larger than max_bytes={max_bytes}; raise the limit to read all of it.", source=page.url)
+        raise DocumentLoadError(
+            f"{page.url} is larger than max_bytes={max_bytes}; raise the limit to read all of it.", source=page.url
+        )
 
     return _with_metadata(documents, metadata)
 
 
-def load_url(url: str, *, max_bytes: int = 20_000_000, allow_private: bool = False, metadata: Mapping[str, Any] | None = None) -> list[Document]:
+async def _afetch_bytes(url: str, *, max_bytes: int) -> tuple[bytes, str]:
+    from orqestra.toolkit._net import FetchError, fetch, new_client
+
+    try:
+        async with new_client() as client:
+            page = await fetch(client, url, max_bytes=max_bytes, allow_private=False)
+    except FetchError as exc:
+        raise DocumentLoadError(str(exc), source=url, raw_error=exc) from exc
+
+    if page.truncated:
+        raise DocumentLoadError(f"{page.url} is larger than max_bytes={max_bytes}; raise the limit to read all of it.", source=page.url)
+
+    return page.body, page.url
+
+
+def _fetch_bytes(url: str, *, max_bytes: int) -> tuple[bytes, str]:
+    """The body of a public web address (and its final address after redirects), with the toolkit's safe client."""
+    return run_sync(_afetch_bytes(url, max_bytes=max_bytes))
+
+
+def load_url(
+    url: str, *, max_bytes: int = 20_000_000, allow_private: bool = False, metadata: Mapping[str, Any] | None = None
+) -> list[Document]:
     """Synchronous twin of ``aload_url``. Inside async code, use ``await aload_url(...)``."""
     return run_sync(aload_url(url, max_bytes=max_bytes, allow_private=allow_private, metadata=metadata))

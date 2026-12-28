@@ -73,6 +73,68 @@ kb.add("policies/", metadata={"team": "support"})     # labels added to every do
 | `.pdf` | one per page (`page` in metadata) | `pip install "orqestra[pdf]"` |
 | `https://...` | one (a PDF: one per page) | nothing |
 
+### PDFs
+
+Each page becomes a document. Its metadata:
+
+| Key | What it is |
+|---|---|
+| `page` | the page number, from 1 (as a reader counts, and as citations show) |
+| `page_label` | the number printed on the page (`"iv"` in a preface) |
+| `total_pages` | pages in the PDF |
+| `section` | the section in progress at the top of the page, from the PDF's bookmarks |
+| `section_starts` | the sections that begin on the page, joined by `" \| "` |
+| `title`, `author`, `subject`, `keywords`, `creator`, `producer` | what the PDF says about itself, when it says it |
+| `creationdate`, `moddate` | its dates, ISO 8601 |
+| `ocr` | `True` when the page's text includes text read from images |
+
+The PDF's title, else the file name, is the document's `title`. These are the keys LangChain's `PyPDFLoader` uses,
+plus the sections and OCR flag; its `page` counts from 0, and empty fields are left out here. A page's `section`
+reaches its chunks, so `format_hits` labels a passage "Field Guide, 2 Refunds, page 4".
+
+**Clean text** (`clean=True`, the default):
+
+- typographic ligatures become letters ("ﬂoat" is stored as "float") and invisible characters (soft hyphens,
+  zero-width spaces) are removed, so keyword search finds the words;
+- a word hyphenated across a line break is joined, keeping the hyphen when the hyphenated form appears elsewhere in
+  the same PDF ("half-\nprecision" stays "half-precision" in a paper that writes it that way);
+- running headers, footers and page numbers are removed (`strip_repeated=False` keeps them): a line counts as one
+  when it sits at the top, or at the bottom, of at least half of the pages and of three or more, with numbers
+  compared alike ("Page 3 of 12", "iv"). Only the first and last three lines of a page (a third of a short page) are
+  looked at, and a page is never emptied.
+
+On *Mixed Precision Training* (arXiv:1710.03740) this removes the line "Published as a conference paper at ICLR 2018"
+from all 12 pages and the page numbers, and fixes 33 ligatures and 45 split words.
+
+**Every option:**
+
+```python
+from orqestra.knowledge import iter_pdf, load_pdf
+
+load_pdf("report.pdf", password="...")             # an encrypted PDF (a wrong or missing password says which)
+load_pdf("report.pdf", mode="single")              # the whole PDF as one document, pages joined by "\n\f"
+load_pdf("report.pdf", pages=range(1, 11))         # pages 1 to 10 only (from 1)
+load_pdf("report.pdf", extraction="layout")        # keep columns and spacing (tables), at some cost to flowing text
+load_pdf("scan.pdf", ocr="rapidocr")               # text inside images, and scanned PDFs: pip install "orqestra[ocr]"
+load_pdf("scan.pdf", ocr=my_ocr)                   # your own OCR: a function from PNG bytes to text
+load_pdf("report.pdf", clean=False)                # pypdf's text unchanged
+load_pdf("https://arxiv.org/pdf/1710.03740v3")     # a web address (public addresses only, max_bytes=50 MB)
+load_pdf(pdf_bytes, source="uploads/report.pdf")   # bytes, named for citations
+for page in iter_pdf("book.pdf"): ...              # one page at a time, as it is read
+kb.add(load_pdf("report.pdf", password="..."))     # documents go straight into a knowledge base
+```
+
+**OCR.** `ocr="rapidocr"` uses RapidOCR, the engine LangChain's `extract_images` uses; its models ship inside the
+package, so it works offline. Every image of at least 32 by 32 pixels is read and its text added after the page's
+text, and a scanned PDF (pages that are only images) becomes readable. It is slow (about a second per image on a
+laptop, plus a few seconds to load the models once) and not perfect: on a clean test scan it read "Kola Market" as
+"KolaMarket". Without `ocr`, a scanned PDF is refused with an error that says how to read it. Images in a format no
+installed codec can decode (JBIG2, for example) are skipped and counted in `unread_images`.
+
+**Lazy reading.** `iter_pdf` returns pages as they are read. It learns the running headers and hyphenated words from
+the first 8 pages before returning the first one, then keeps learning hyphenated words, so a page may differ slightly
+from `load_pdf`, which learns from all pages first. On the arXiv paper the two give identical pages.
+
 `add` returns an `AddResult`:
 
 ```python
@@ -436,7 +498,7 @@ weaviate = "orqestra_weaviate:WeaviateStore"
 ## What is not built yet
 
 Planned for the knowledge base (ROADMAP Stage 6): rerankers (Cohere, Jina, a local cross-encoder), query rewriting,
-OCR for scanned PDFs (they are refused today with a clear error), Word documents, knowledge bases declared in
+layout-aware parsing (tables, formulas, figures as elements), Word documents, knowledge bases declared in
 `llm.yml`, stores for pgvector, Pinecone and Weaviate, retrieval-quality evaluation (recall@k), and long-term memory.
 
 Tested (2026-12-27/28, Windows): every store passes the conformance kit locally. Qdrant passes it against a real

@@ -33,7 +33,10 @@ class ModelTraits:
     """What one Gemini model accepts.
 
     Attributes:
-        sampling: Takes ``temperature`` / ``top_p`` / ``top_k``. Gemini 3.8 Flash says to remove them.
+        sampling: Takes ``temperature`` / ``top_p`` / ``top_k``. Google deprecates them for Gemini 3.5 Flash-Lite,
+            3.6, 3.7 and 3.8 Flash and all Gemini 4 models: in-range values are ignored without a warning, ``top_k``
+            gets a 400, and Google says to remove them (https://aistudio.google.com/docs/whats-new-gemini-3.6, read
+            2026-12-28). Orqestra refuses them before the call, so a ``temperature=0`` is never silently ignored.
         levels: ``thinkingConfig.thinkingLevel`` values (Gemini 3). Empty: the model uses a token budget instead.
         budget: Takes ``thinkingConfig.thinkingBudget`` (Gemini 2.5).
         budget_range: Allowed ``thinkingBudget`` range when Google documents one.
@@ -53,8 +56,8 @@ MODEL_TRAITS: dict[str, ModelTraits] = {
     "gemini-3.8-flash": ModelTraits(
         False, ("low", "medium", "high"), False, None, None
     ),
-    "gemini-3.6-flash": ModelTraits(True, _ALL_LEVELS, False, None, "minimal"),
-    "gemini-3.5-flash-lite": ModelTraits(True, _ALL_LEVELS, False, None, "minimal"),
+    "gemini-3.6-flash": ModelTraits(False, _ALL_LEVELS, False, None, "minimal"),
+    "gemini-3.5-flash-lite": ModelTraits(False, _ALL_LEVELS, False, None, "minimal"),
     "gemini-3.1-flash-lite": ModelTraits(True, _ALL_LEVELS, False, None, "minimal"),
     "gemini-3.1-pro-preview": ModelTraits(
         True, ("low", "medium", "high"), False, None, None
