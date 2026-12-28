@@ -7,6 +7,9 @@ every such change is listed here.
 ## [Unreleased]
 
 ### Added
+- `QdrantStore.sync_client`: Qdrant's own synchronous `QdrantClient`, connected to the same server with the same key
+  and timeout, for Qdrant-specific calls (`get_collection(...).points_count`, `scroll`, `count(exact=True)`).
+  (`ChromaStore.client` is already chromadb's synchronous client.)
 - **Knowledge (`oq.knowledge`): search your own documents, and give the search to an agent.** `KnowledgeBase` adds
   files, folders, web pages and texts, and searches them by meaning (`mode="dense"`), by words (`"keyword"`, BM25) or
   both fused by rank (`"hybrid"`, the default when available), with maximal marginal relevance (`mmr=`), `min_score=`

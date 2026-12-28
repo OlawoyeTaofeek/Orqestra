@@ -402,3 +402,20 @@ def test_qdrant_store_names_the_client_version_it_needs(monkeypatch: pytest.Monk
 
     with pytest.raises(ProviderNotInstalledError, match=r"qdrant-client 1\.20 or later; .* is installed"):
         QdrantStore()
+
+
+async def test_qdrant_sync_client_reaches_the_same_server_and_local_mode_says_why_not() -> None:
+    from qdrant_client import QdrantClient
+
+    from orqestra.knowledge.stores import QdrantStore
+
+    store = QdrantStore(url="http://qdrant.invalid:6333", api_key="test-key", timeout=7)
+    client = store.sync_client
+    assert isinstance(client, QdrantClient)
+    assert store.sync_client is client                     # made once
+    assert "qdrant.invalid" in client._client.rest_uri
+    await store.close()
+    assert store._sync_client is None
+
+    with pytest.raises(KnowledgeError, match="await store.client"):
+        _ = QdrantStore().sync_client

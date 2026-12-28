@@ -240,6 +240,11 @@ QdrantStore()                                                 # local mode in me
 - Other options: `on_disk=True` keeps vectors on disk, `timeout=` sets seconds per request, `keyword=None` turns
   keyword ranking off.
 - Qdrant accepts only UUIDs and whole numbers as ids; the store converts other ids and gives you back your own.
+- **Qdrant's own client.** The store's methods are Orqestra's interface: `async`, and the same on every store.
+  For anything Qdrant-specific, `store.sync_client` is the official synchronous `QdrantClient`, connected to the same
+  server with the same key (`store.sync_client.get_collection(name).points_count`, `.scroll(...)`), and `store.client`
+  the asynchronous one. Read through them freely; write through the store, which keeps your id in `_oq_id` and the text
+  in `_oq_text`. In local mode only `store.client` exists.
 
 ### Chroma
 
