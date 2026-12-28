@@ -526,6 +526,7 @@ async def test_web_pages_load_through_the_safe_client() -> None:
     assert result.documents == 1 and hit.source == "https://shop.example/faq" and hit.chunk.title == "FAQ"
     assert hit.citation().url == "https://shop.example/faq"
     assert [(d.text, d.metadata["page"]) for d in pages] == [("Guide page", 1)]
+    assert (pages[0].metadata["source"], pages[0].metadata["loaded_from"]) == ("https://shop.example/guide.pdf", "web")
 
 
 async def test_private_addresses_are_refused() -> None:
@@ -671,6 +672,7 @@ def test_pdf_metadata_matches_what_the_pdf_says(tmp_path: Path) -> None:
         "title": "Field Guide", "author": "Ada Obi", "keywords": "lagos, markets",  # the empty subject is left out
         "creationdate": "2024-01-15T09:30:00+01:00", "producer": first.metadata["producer"],
         "total_pages": 2, "page": 1, "page_label": "i",
+        "source": (tmp_path / "guide.pdf").as_posix(), "loaded_from": "file",
     }
     assert (second.metadata["page"], second.metadata["page_label"]) == (2, "1")
 
@@ -682,6 +684,7 @@ def test_load_pdf_single_mode_and_bytes() -> None:
     assert whole.text == "Page one\n---\nPage two"
     assert whole.source == "guides/field.pdf" and whole.id == "guides/field.pdf"
     assert "page" not in whole.metadata and whole.metadata["total_pages"] == 2
+    assert (whole.metadata["source"], whole.metadata["loaded_from"]) == ("guides/field.pdf", "bytes")
 
 
 def test_load_pdf_password() -> None:

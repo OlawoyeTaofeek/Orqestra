@@ -12,7 +12,8 @@
 ``load("paper.pdf")`` and ``kb.add("paper.pdf")`` use ``load_pdf`` with its defaults.
 
 **Metadata** on every page: ``page`` (from 1, as a reader counts), ``page_label`` (the number printed on the page,
-such as ``"iv"``), ``total_pages``, and, when the PDF has bookmarks, ``section`` (the section in progress at the top of
+such as ``"iv"``), ``total_pages``, ``source`` (the path, the web address, or the name given for bytes),
+``loaded_from`` (``"file"``, ``"web"`` or ``"bytes"``), and, when the PDF has bookmarks, ``section`` (the section in progress at the top of
 the page) and ``section_starts`` (the sections that begin on it, joined by ``" | "``); then what the PDF says about itself when it says it: ``title``, ``author``, ``subject``, ``keywords``,
 ``creator``, ``producer``, ``creationdate`` and ``moddate`` (ISO 8601). Pages with text read by OCR have ``ocr: True``.
 
@@ -356,6 +357,7 @@ class _Reader:
         strip_repeated: bool,
         sections: bool,
         ocr: OcrFunction | None,
+        origin: str,
     ) -> None:
         if extraction not in ("plain", "layout"):
             raise ValueError(f"extraction must be 'plain' or 'layout', not {extraction!r}.")
@@ -365,7 +367,7 @@ class _Reader:
         self.numbers = _chosen(pages, len(self.reader.pages), source)
         info = _pdf_info(self.reader)
         self.title = info.get("title") or name
-        self.common: dict[str, Any] = {**info, "total_pages": len(self.reader.pages)}
+        self.common: dict[str, Any] = {**info, "total_pages": len(self.reader.pages), "source": source, "loaded_from": origin}
         self.sections = _sections(self.reader) if sections else [(None, ())] * len(self.reader.pages)
 
     def _raw(self, number: int) -> _Page:
@@ -424,25 +426,25 @@ class _Reader:
 
 
 # ---------------------------------------------------------------------- public
-def _input(pdf: str | os.PathLike[str] | bytes, source: str | None, max_bytes: int) -> tuple[bytes, str, str]:
-    """``(bytes, source, name)`` for a path, a web address or bytes."""
+def _input(pdf: str | os.PathLike[str] | bytes, source: str | None, max_bytes: int) -> tuple[bytes, str, str, str]:
+    """``(bytes, source, name, origin)`` for a path, a web address or bytes; origin is ``"file"``, ``"web"`` or ``"bytes"``."""
     if isinstance(pdf, bytes):
         where = source or "document.pdf"
-        return pdf, where, where.rsplit("/", 1)[-1].removesuffix(".pdf")
+        return pdf, where, where.rsplit("/", 1)[-1].removesuffix(".pdf"), "bytes"
 
     text = os.fspath(pdf)
     if isinstance(text, str) and text.startswith(("http://", "https://")):
         from orqestra.knowledge.load import _fetch_bytes
 
         raw, url = _fetch_bytes(text, max_bytes=max_bytes)
-        return raw, source or url, url.rstrip("/").rsplit("/", 1)[-1] or url
+        return raw, source or url, url.rstrip("/").rsplit("/", 1)[-1] or url, "web"
 
     path = Path(text)
     try:
         raw = path.read_bytes()
     except OSError as exc:
         raise DocumentLoadError(f"Could not read {path}: {exc.strerror or exc}", source=str(path), raw_error=exc) from exc
-    return raw, source or path.as_posix(), path.stem
+    return raw, source or path.as_posix(), path.stem, "file"
 
 
 def _merged(document: Document, metadata: Mapping[str, Any] | None) -> Document:
@@ -473,7 +475,7 @@ def iter_pdf(
     the first 8 pages before returning the first one, then keeps learning hyphenated words, so a page may differ
     slightly from ``load_pdf``, which learns from all pages first. Pages without text are left out.
     """
-    raw, where, name = _input(pdf, source, max_bytes)
+    raw, where, name, origin = _input(pdf, source, max_bytes)
     reader = _Reader(
         raw,
         where,
@@ -485,6 +487,7 @@ def iter_pdf(
         strip_repeated=strip_repeated,
         sections=sections,
         ocr=_ocr_function(ocr),
+        origin=origin,
     )
     found = False
 
@@ -543,7 +546,7 @@ def load_pdf(
     if mode not in ("page", "single"):
         raise ValueError(f"mode must be 'page' or 'single', not {mode!r}.")
 
-    raw, where, name = _input(pdf, source, max_bytes)
+    raw, where, name, origin = _input(pdf, source, max_bytes)
     reader = _Reader(
         raw,
         where,
@@ -555,6 +558,7 @@ def load_pdf(
         strip_repeated=strip_repeated,
         sections=sections,
         ocr=_ocr_function(ocr),
+        origin=origin,
     )
     read = list(reader.pages(None))
 
@@ -575,10 +579,20 @@ def load_pdf(
     return [_merged(reader.document(page), metadata) for page in read if page.text]
 
 
-def _pdf(raw: bytes, source: str, name: str) -> list[Document]:
+def _pdf(raw: bytes, source: str, name: str, origin: str = "file") -> list[Document]:
     """The reader ``load`` uses for ``.pdf`` files and PDF web pages: ``load_pdf`` with its defaults."""
     reader = _Reader(
-        raw, source, name, password=None, pages=None, extraction="plain", clean=True, strip_repeated=True, sections=True, ocr=None
+        raw,
+        source,
+        name,
+        password=None,
+        pages=None,
+        extraction="plain",
+        clean=True,
+        strip_repeated=True,
+        sections=True,
+        ocr=None,
+        origin=origin,
     )
     read = list(reader.pages(None))
     if not any(page.text for page in read) and reader.numbers:

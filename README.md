@@ -1045,7 +1045,9 @@ Chains are not yet flows: there are no branches, loops, human steps or resuming 
 [Flows](#flows)). The [chains notebook](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/examples/notebooks/chains_tutorial.ipynb)
 explains every piece and builds a RAG over a PDF with a local and two cloud models; a
 [second notebook](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/examples/notebooks/chains_vs_langchain.ipynb)
-builds the same RAG with LangChain and compares them. Guide: [docs/guides/chains.md](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/guides/chains.md).
+builds the same RAG with LangChain and compares them, and a
+[third](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/examples/notebooks/orqestra_langchain.ipynb) measures both
+on Qdrant with a labelled test set (retrieval scores, graded answers, agents, tenants, re-imports). Guide: [docs/guides/chains.md](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/guides/chains.md).
 
 ---
 

@@ -254,7 +254,7 @@ async def aload_url(
     name = page.url.rstrip("/").rsplit("/", 1)[-1] or page.url
 
     if kind == "application/pdf" or page.url.lower().endswith(".pdf"):
-        documents = _pdf(page.body, page.url, name)
+        documents = _pdf(page.body, page.url, name, origin="web")
     elif kind in ("text/html", "application/xhtml+xml") or not kind:
         documents = _html(page.body, page.url, name)
     elif kind.startswith("text/") or kind in ("application/json", "application/xml"):
