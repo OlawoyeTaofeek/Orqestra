@@ -437,45 +437,45 @@ Retrieval is built after Observe so retrieval quality can be traced and evaluate
 
 ### 6.1 Ingestion
 
-- [ ] Loaders: files (PDF, DOCX, HTML, Markdown, CSV), URLs, folders; connectors for Google Drive and Notion later
+- [x] Loaders: files (PDF, HTML, Markdown, text, CSV, JSON, JSONL), URLs (the toolkit's safe client), folders with skipped files reported (`orqestra.knowledge.load`). Still to do: DOCX; connectors for Google Drive and Notion later
 - [ ] Parsers with `parser="auto"`, including OCR for scans
-- [ ] Chunkers: recursive, semantic, by heading, by page
+- [x] Chunkers: recursive, by sentence, by heading (with the heading path), fixed windows, whole; by page through the PDF loader (one document per page); character positions kept for citations; Markdown (fence-aware, setext headings, front matter); code in 31 languages; sizes in tokens; semantic (embedding breakpoints: percentile, std, iqr, gradient); abbreviation-aware sentences in Latin, Arabic, Devanagari, Ethiopic and CJK scripts
 - [ ] **Two-path PDF ingest**: fast path (PyMuPDF4LLM) for text PDFs; layout path (Docling, Marker, MinerU or PaddleOCR-VL) for scans, tables, formulas and multi-column pages; the parser is chosen per page
 - [ ] **`Element` schema** for multimodal content: type (text, table, figure, image, formula), page, bbox, content, `search_text`, summary, meta. Tables as Markdown or HTML, figures captioned by a vision model, the original crop kept for the answer step
 - [ ] Images posted by the user go through the same `Element` path
 
 ### 6.2 Embeddings
 
-- [ ] `embed()` on the provider interface (OpenAI, Gemini, Qwen, Together, Hugging Face, Ollama, any OpenAI-compatible server) (the protocols and the Hugging Face Hub adapter are specified in Stage 1.6; this stage builds the embedder on top of them)
-- [ ] Local models (sentence-transformers) as an optional extra
-- [ ] Batching, caching, cost tracking per embedding call
+- [x] `embed()` on the provider interface (OpenAI, Mistral, Together, Fireworks, Qwen, Ollama, Hugging Face); `ModelEmbedder` builds on it. Still to do: Gemini
+- [x] Local models through `FunctionEmbedder(model.encode, name=...)` (no extra needed) or Ollama
+- [x] Batching, caching, cost tracking per embedding call (charged to the run's budget, in `KnowledgeIndexed` / `KnowledgeSearched`)
 
 ### 6.3 Vector stores
 
-- [ ] Store interface; in-memory and SQLite (sqlite-vec) first
-- [ ] Chroma, pgvector, Qdrant, Pinecone adapters
-- [ ] Metadata filters, namespaces per tenant
+- [x] Store interface (`VectorStore`, with `capabilities`); in-memory and SQLite first (SQLite with exact search and FTS5 BM25, no sqlite-vec needed)
+- [x] Chroma, Qdrant and FAISS adapters, all passing the conformance kit (`orqestra.knowledge.testing`); plugins through the `orqestra.vector_stores` entry point. Qdrant tested against a real server (Docker 1.21: REST, gRPC, API key, strict mode with automatic payload indexes); Chroma against a real server (`chroma run`: tenants, databases, batching). Still to do: pgvector, Pinecone; Qdrant Cloud and Chroma Cloud not yet tested
+- [x] Metadata filters (`F(...)` or dictionaries, one meaning on every store), tenants by run-context attribute
 - [ ] **Where the store lives**: the knowledge base owns it, chosen at creation: `oq.knowledge.create("name", store=oq.stores.qdrant(...), embedder=oq.embed("..."))`; `store=` accepts `memory`, `sqlite`, `pgvector`, `qdrant`, Chroma and Pinecone; also configurable in `llm.yml`; retrievers and pipelines built from a knowledge base never see which store it is
-- [ ] Extend the existing `VectorStore` protocol (today: `ensure_collection`, `upsert`, `query`, `delete`; dense vectors only, exact-match filters): an optional hybrid or keyword query for stores that support it natively (Qdrant, Postgres full-text); for the others Orqestra keeps its own keyword index (SQLite FTS5) and fuses the two result lists with reciprocal rank fusion
-- [ ] Richer metadata filters (ranges, sets) beyond equality, where the store allows
-- [ ] `Embedder` protocol (none exists yet); one embedding model per knowledge base (a different one raises `DimensionMismatchError`; changing it means re-embedding)
-- [ ] Tenant isolation: filter on `tenant_id` taken from the run context (default), or one collection per tenant (strict); never chosen by the model
+- [x] Keyword ranking by the database itself where it can: Qdrant (BM25 on a full-text index on 1.20+, BM25 sparse vectors with server-side IDF before that), SQLite FTS5, Chroma Cloud (opt-in, untested); for the others the knowledge base keeps its own keyword index (`keyword_index=`) and fuses the two lists with reciprocal rank fusion. (The old unused `VectorStore` protocol in core was removed in the hardening pass; this one replaced it.)
+- [x] Richer metadata filters: ranges, sets, and, or, not (Chroma: everything but not, refused before the call)
+- [x] `Embedder` protocol; one embedding model per knowledge base (a different one raises `EmbeddingMismatchError` before anything is embedded)
+- [x] Tenant isolation: filter on the run context's `tenant` attribute (default), `require_tenant=True` to refuse without one; never chosen by the model. Still to do: one collection per tenant (strict)
 - [ ] Multimodal: embed each element's `search_text` by default; an image-embedding model as an optional second vector
 
 ### 6.4 Retrieval
 
-- [ ] Dense search, keyword (BM25), and hybrid search
+- [x] Dense search, keyword (BM25), and hybrid search; maximal marginal relevance
 - [ ] **Rerankers**: Cohere, Jina, Voyage, and a local cross-encoder; `rerank` as a model kind (already in the catalog kinds)
-- [ ] Query rewriting, multi-query, citations with source spans
+- [ ] Query rewriting, multi-query. (Citations with source spans: done, `Hit.citation()` carries the character positions and page)
 - [ ] Agentic RAG (the agent decides when and what to retrieve): route, rewrite, retrieve, grade, generate, verify
 - [ ] Hybrid search as dense + BM25 + reciprocal rank fusion, then rerank
 - [ ] Retriever tests on a labeled question set: recall@k, MRR, nDCG, compared across dense, BM25, hybrid and hybrid + rerank in one experiment table
 - [ ] Citations with page and bbox, shown as a highlight in the UI; a verify step checks each claim against its cited chunk (hallucination check)
 - [ ] RAG guardrails: injection inside retrieved documents, grounding check, tenant isolation
-- [ ] `oq.knowledge.search("name", question)` and `oq.knowledge.create(...)`
-- [ ] **`retriever.as_tool(name, description)`**: search as a tool the agent can call several times; typed `Hit` results (text, source, page, score, bbox, kind, citation_id); figure and table crops can be returned as images for vision models
+- [x] `oq.knowledge.KnowledgeBase(...)` with `add`, `search`, `delete`, `count`, sync and async (a by-name `create` / `search` waits for knowledge bases in `llm.yml`)
+- [x] **`retriever.as_tool(name, description)`** and `kb.as_tool(...)`: search as a tool the agent can call several times; typed `Hit` results (text, source, page, section, score, citation); passages untrusted, returned as citations. Still to do: bbox, figure and table crops as images
 - [ ] **`pipeline.as_tool(name, description)`**: a full RAG pipeline (hybrid or single search, reranker, query rewrite, answer, claim verification) as one tool returning a typed `RagAnswer` (text, citations, grounded, confidence); it says "unsure" when the documents do not
-- [ ] Several knowledge bases as separate tools, each with its own description
+- [x] Several knowledge bases as separate tools, each with its own description
 - [ ] Rules: tenant and permission filters come from the run context, never from the model; retrieved text is marked untrusted; embedding, rerank and pipeline model calls count toward the `Budget`; each retrieval is one trace span with the scores before and after reranking and the chunks returned
 
 ### 6.5 Memory

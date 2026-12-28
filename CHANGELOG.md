@@ -6,6 +6,74 @@ every such change is listed here.
 
 ## [Unreleased]
 
+### Added
+- **Knowledge (`oq.knowledge`): search your own documents, and give the search to an agent.** `KnowledgeBase` adds
+  files, folders, web pages and texts, and searches them by meaning (`mode="dense"`), by words (`"keyword"`, BM25) or
+  both fused by rank (`"hybrid"`, the default when available), with maximal marginal relevance (`mmr=`), `min_score=`
+  and metadata filters. `kb.as_tool()` and `Retriever.as_tool()` give an agent a search tool whose passages are marked
+  untrusted and returned as citations; the model chooses only the question. Adding is idempotent (unchanged documents
+  are skipped, changed ones replaced, a crash part-way is repaired by the next add), a collection refuses another
+  embedding model (`EmbeddingMismatchError`), tenants are isolated by the run context's `tenant` attribute
+  (`require_tenant=True` to insist), embedding calls count against the run's budget, and each add and search emits a
+  trace event (`KnowledgeIndexed`, `KnowledgeSearched`; the question itself is not recorded).
+- Five vector stores behind one `VectorStore` interface: `MemoryStore` and `SQLiteStore` (BM25 keyword search through
+  SQLite FTS5) with nothing to install, `FaissStore` (`orqestra[faiss]`), `QdrantStore` (`orqestra[qdrant]`) and
+  `ChromaStore` (`orqestra[chroma]`). Stores without keyword ranking get a keyword index beside them
+  (`keyword_index=`, `rebuild_keyword_index()`). Other databases plug in through the `orqestra.vector_stores` entry
+  point, and `orqestra.knowledge.testing.check_vector_store` is the conformance kit every store passes.
+- Metadata filters with one meaning on every store: `F("year") >= 2024`, `&`, `|`, `~`, `is_in`, `not_in`, or the
+  same as a dictionary (`{"year": {"$gte": 2024}}`). Operators a store cannot run are refused before any call
+  (`UnsupportedFilterError`).
+- Splitters (`split.recursive`, `by_sentence`, `by_heading`, `by_characters`, `whole`; sizes in characters or any
+  `length` function), each chunk keeping its character positions for citations. Loaders for text, Markdown, HTML,
+  CSV, JSON, JSON Lines and PDF (`orqestra[pdf]`, one document per page), folders (unreadable files are reported, not
+  lost) and public web pages. Embedders: `ModelEmbedder` (batches, caches, charges the budget, query and document
+  prefixes) for any provider that serves embeddings, `FunctionEmbedder` for your own model, `HashingEmbedder` for
+  offline tests.
+- Qdrant ranks keywords itself: BM25 on a full-text index (`TextQuery`, Qdrant 1.20+) or BM25 sparse vectors with
+  Qdrant's IDF (older servers); `keyword="auto"` picks. It works with Qdrant Cloud's strict mode: the knowledge base
+  indexes the fields it filters on (`indexes=` for yours, the tenant field with `is_tenant=True`), and a filter refused
+  for a missing index creates it and runs again (`auto_index=True`). Also gRPC (`prefer_grpc=True`), `host=`/`port=`,
+  `on_disk=`, retries with backoff for connection failures, timeouts, 429 and 5xx, a clear message for a refused API
+  key, and `health()`. Tested against a Qdrant 1.21 server in Docker.
+- Chroma: `ChromaStore.cloud(...)`, tenants and databases (`tenant=`, `database=`, `create_database=True`), Chroma
+  Cloud's published limits checked before any call (300 records per write, split automatically; 300 results; 8 filter
+  conditions; 16,384 bytes per chunk; 32 metadata keys), the server's own batch limit read from it, paged reads and
+  counts, retries, `health()`, and a client made on first use. Native BM25 on Chroma Cloud (`keyword="native"`) is
+  built but not yet tested against Chroma Cloud. Tested against a real Chroma server (`chroma run`).
+- Splitters: `split.code(language)` for 31 languages (keeping decorators and doc comments with their definitions),
+  `split.markdown`, `split.by_tokens` and `split.tokens(...)` (tiktoken or any tokenizer), `split.semantic(embedder)`
+  (cuts where the topic changes; its embedding cost counts in `AddResult` and the budget), `keep="start"` separators,
+  sentence ends that skip abbreviations and initials and cover Arabic, Devanagari, Ethiopic and CJK stops, and
+  `by_heading` that ignores `#` inside code blocks, reads underlined headings and skips front matter.
+- `tests/integration/test_vector_stores_live.py`: the conformance kit, strict mode and a full knowledge-base round
+  trip against your own Qdrant, Chroma or Chroma Cloud (`OQTEST_QDRANT_URL`, `OQTEST_CHROMA_HOST`,
+  `OQTEST_CHROMA_CLOUD`, `OQTEST_EMBEDDER`).
+- New errors: `KnowledgeError`, `EmbeddingMismatchError`, `UnsupportedFilterError`, `DocumentLoadError`.
+- `examples/11_knowledge_base.py` and `docs/guides/knowledge.md`.
+
+### Changed
+- The empty `orqestra.rag` placeholder package is gone; knowledge lives in `orqestra.knowledge`.
+- The `qdrant`, `chroma` and `faiss` extras now install their client libraries; a new `pdf` extra installs `pypdf`.
+- A SQLite store given `":memory:"` now suggests the matching in-memory store for any kind of store, not only budget
+  and idempotency stores.
+
+### Fixed
+- `KnowledgeBase.delete(source)` removes every document read from that source (all rows of a CSV, items of a JSON or
+  JSON Lines file, pages of a PDF), for the current tenant only. Before, it matched nothing for files that load as
+  several documents, and said nothing. Qdrant collections also get an index on `_source`, so this works under Qdrant
+  Cloud's strict mode.
+- A vector store given a dictionary as a filter says to convert it with `to_filter(...)` (or to search through a
+  knowledge base), instead of failing with `TypeError: 'builtin_function_or_method' object is not iterable`.
+- The `qdrant` extra needs `qdrant-client>=1.20` (was `>=1.15`): the store uses collection metadata (client 1.16) and
+  Qdrant's BM25 text queries (client 1.20). With an older client `QdrantStore` now refuses to start and names the
+  version it needs, instead of failing at the first collection with "Unknown arguments: ['metadata']" and blaming the
+  server.
+- `QdrantStore` no longer prints the Qdrant client's "Failed to obtain server version" warning over gRPC; the store
+  checks the server version itself.
+- `rich>=13` instead of `rich>=15`, so Orqestra installs next to Apache Airflow 2.10 (which needs `rich<14`). The
+  whole test suite passes on rich 13.0.0 and 13.9.4.
+
 ## [0.1.0] - not yet published
 
 The first release. Everything below is new in it.

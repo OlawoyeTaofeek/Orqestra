@@ -31,6 +31,9 @@ from orqestra import (
     hooks as hooks,
 )
 from orqestra import (
+    knowledge as knowledge,
+)
+from orqestra import (
     llm as llm,
 )
 from orqestra import (

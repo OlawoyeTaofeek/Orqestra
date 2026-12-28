@@ -58,6 +58,7 @@ Where the code is:
 | `observability/` | 2,400 | Spans built from events, SQLite trace store, OpenTelemetry export, a live terminal view. |
 | `mcp/` | 1,500 | Model Context Protocol client (stdio and HTTP). |
 | `storage/` | 1,000 | SQLite, Postgres and Redis store implementations. |
+| `knowledge/` | 4,700 | Knowledge bases: loaders, splitters, embedders, filters, five vector stores (memory, SQLite, FAISS, Qdrant, Chroma), dense, keyword and hybrid search, search as a tool. |
 | `ui/` | 600, plus a 1,144-line HTML page | The local trace UI (`orqestra ui`). |
 | `cli/` | 230 | `orqestra ui`, `orqestra traces`. |
 
@@ -70,6 +71,8 @@ Where the code is:
         │   cli/   ui/   (config, integrations: planned)
         │                   │
         │   agents/  ── Agent, run engine, handoffs, sessions, durable runs
+        │                   │
+        │   knowledge/ ── loaders, splitters, embedders, vector stores, search as a tool
         │                   │
         │   tools/   toolkit/   mcp/   hosted/
         │                   │
@@ -629,7 +632,7 @@ answer you can give.
 
 These cut across the sections above. The first four were fixed in the pre-0.1.0 hardening pass.
 
-1. **Placeholder packages** (`rag/`, `memory/`, `flows/`, `evaluation/`, `guardrails/`, `runtime/`, `gateway/`,
+1. **Placeholder packages** (`memory/`, `flows/`, `evaluation/`, `guardrails/`, `runtime/`, `gateway/`,
    `cloud/`, `finetuning/`, `browser/`, `computer/`, `integrations/`, parts of `ui/` and `cli/`, three provider
    folders). *Fixed for 0.1.0:* importing one raises `ModuleNotBuiltError` (an `ImportError`) that names its
    ROADMAP stage, and `tests/unit/core/test_planned_modules.py` fails if any module is silently empty. The empty
@@ -668,7 +671,7 @@ move fast, so recheck before quoting this to anyone.
 | Never-twice side effects, reconciliation, undo | **Yes, tested with crash proofs** | Left to the developer | Left to the developer |
 | Budgets reserved before each call | **Yes, tested with 500 parallel calls** | Not built in | Usage limits |
 | Local tracing without an account | Yes (SQLite plus local UI) | LangSmith (hosted); OpenTelemetry possible | Logfire (hosted); OpenTelemetry |
-| RAG and knowledge | **Planned** | Yes | Limited |
+| RAG and knowledge | **Yes**: five stores, hybrid search, filters, tenants, search as a tool; no rerankers yet | Yes, very wide | Limited |
 | Evaluations | **Planned** | Yes (LangSmith) | Yes (pydantic-evals) |
 | Community, users, integrations | None yet | Very large | Large |
 | African payments, channels, languages | **Planned** (the intended difference) | No | No |
@@ -677,7 +680,7 @@ move fast, so recheck before quoting this to anyone.
 
 - Orqestra is **ahead** on money safety: never twice, reconciliation, undo, strict budgets, unknown kept as unknown.
 - It is **level** on the basics: providers, tools, agents, typed output, MCP, local tracing.
-- It is **behind** on graphs, RAG, evals, ecosystem and proof at scale.
+- It is **behind** on graphs, evals, ecosystem and proof at scale, and on RAG breadth (rerankers, more stores, more file kinds).
 - The African features that would make it distinctive are not built yet.
 
 ---
@@ -685,7 +688,7 @@ move fast, so recheck before quoting this to anyone.
 ## 6. Questions you will be asked, and honest answers
 
 **"Why not just use LangGraph or Pydantic AI?"**
-> If you need explicit graphs or RAG today, use them. Choose Orqestra when an agent touches money or real-world
+> If you need explicit graphs, or many RAG integrations, today, use them. Choose Orqestra when an agent touches money or real-world
 > actions: it never repeats a risky action, holds budgets under concurrency, reports unknown outcomes as unknown,
 > and traces everything locally without an account.
 
@@ -716,8 +719,10 @@ move fast, so recheck before quoting this to anyone.
 **"Who maintains it?"**
 > Today, one person. That's the biggest risk, and it shrinks with contributors and design partners.
 
-**"Why is `rag/` empty?"**
-> Answer this by deleting the empty folders first.
+**"Does it do RAG?"**
+> Yes: `orqestra.knowledge`, with in-memory, SQLite, FAISS, Qdrant and Chroma stores, one filter language and one
+> conformance kit for all of them, hybrid search, tenants from the run context, and search as an agent tool. Rerankers,
+> OCR and more stores are planned. Qdrant and Chroma are tested in their local modes, not yet against servers.
 
 ---
 

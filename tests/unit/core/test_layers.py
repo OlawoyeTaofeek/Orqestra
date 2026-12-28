@@ -59,7 +59,7 @@ def test_the_facade_and_unknown_packages_are_refused(tmp_path: Path) -> None:
 
 
 def test_nothing_may_import_a_planned_package(tmp_path: Path) -> None:
-    root = _tree(tmp_path, {"agents/__init__.py": "from orqestra.rag import x\n", "rag/__init__.py": ""})
+    root = _tree(tmp_path, {"agents/__init__.py": "from orqestra.flows import x\n", "flows/__init__.py": ""})
 
     [problem] = _checker().check(root)
 

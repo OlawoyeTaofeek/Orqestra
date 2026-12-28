@@ -41,6 +41,10 @@ SCRIPTS: dict[str, tuple[list[Any], str]] = {
         "Path: front_desk -> billing\nAnswer: You paid NGN 25,000.\nAnswer: You are Amaka.",
     ),
     "08_mcp_tools": ([Reply.tool("stock", item="rice"), "Yes: 40 bags of rice."], "Tools from the MCP server: stock\nAnswer: Yes: 40 bags of rice."),
+    "11_knowledge_base": (
+        [Reply.tool("search_policies", query="damaged item replacement"), "It is replaced free of charge [1]."],
+        "Indexed 3 documents as 4 chunks; adding again changed 0.\n  1. policies/refunds.md (Refunds > Damaged items)",
+    ),
 }
 
 
