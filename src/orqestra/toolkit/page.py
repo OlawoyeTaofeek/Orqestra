@@ -136,7 +136,8 @@ def _pdf(body: bytes, url: str) -> tuple[str, str]:
 
     reader = PdfReader(io.BytesIO(body))
     pages = [f"[page {number}]\n{(page.extract_text() or '').strip()}" for number, page in enumerate(reader.pages, start=1)]
-    title = str((reader.metadata or {}).get("/Title") or urlsplit(url).path.rsplit("/", 1)[-1])
+    info = reader.metadata
+    title = str((info.get("/Title") if info is not None else None) or urlsplit(url).path.rsplit("/", 1)[-1])
 
     return title, "\n\n".join(pages)
 

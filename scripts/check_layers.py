@@ -31,6 +31,7 @@ LAYERS: dict[str, frozenset[str]] = {
     "tools": frozenset({"core", "llm"}),
     "mcp": frozenset({"core", "llm", "tools"}),
     "toolkit": frozenset({"core", "llm", "tools"}),
+    "knowledge": frozenset({"core", "llm", "tools", "storage", "toolkit"}),
     "agents": frozenset({"core", "llm", "tools", "hosted", "storage"}),
     "observability": frozenset({"core", "llm"}),
     "ui": frozenset({"core", "observability"}),
@@ -40,7 +41,7 @@ LAYERS: dict[str, frozenset[str]] = {
 #: Planned packages (designed, not built). Each raises FeatureNotBuiltError when imported, so nothing may import it.
 PLANNED = frozenset({
     "browser", "cloud", "computer", "config", "connections", "evaluation", "finetuning", "flows", "gateway",
-    "guardrails", "integrations", "memory", "prompts", "rag", "runtime", "sandbox", "triggers", "utils",
+    "guardrails", "integrations", "memory", "prompts", "runtime", "sandbox", "triggers", "utils",
 })
 
 

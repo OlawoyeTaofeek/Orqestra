@@ -104,6 +104,10 @@ Hierarchy::
     ├── FallbackExhaustedError             (every fallback model failed)
     ├── RoutingError                       (no provider could be selected)
     ├── OperationCancelledError
+    ├── KnowledgeError                     (knowledge bases, vector stores, loaders)
+    │   ├── EmbeddingMismatchError         (a collection built with another embedding model or size)
+    │   ├── UnsupportedFilterError         (a metadata filter the store cannot run; refused before the call)
+    │   └── DocumentLoadError              (a file or address could not be read)
     └── MCPError
         ├── MCPConnectionError             (retryable)
         ├── MCPTimeoutError                (retryable)
@@ -168,6 +172,7 @@ __all__ = [
     "ApprovalNotFoundError", "ApprovalExpiredError", "ApprovalDeferred",
     "StorageError", "StorageConnectionError", "SessionConflictError", "SerializationError", "SchemaVersionError",
     "ExporterError",
+    "KnowledgeError", "EmbeddingMismatchError", "UnsupportedFilterError", "DocumentLoadError",
     "MCPError", "MCPConnectionError", "MCPTimeoutError", "MCPProtocolError",
     "MCPAuthenticationError",
     # helpers
@@ -1395,7 +1400,7 @@ class FeatureNotBuiltError(ConfigurationError):
 class ModuleNotBuiltError(FeatureNotBuiltError, ImportError):
     """A planned module was imported. Its folder exists so the design is visible, but nothing in it works yet.
 
-    It is also an ``ImportError``, so ``try: import orqestra.rag`` / ``except ImportError`` behaves as for any optional
+    It is also an ``ImportError``, so ``try: import orqestra.flows`` / ``except ImportError`` behaves as for any optional
     module. ``feature`` is the module and ``stage`` the roadmap stage that builds it."""
     code = "module_not_built"
 
@@ -1822,6 +1827,74 @@ class ExporterError(OrqestraError):
 # =============================================================================
 # Data pipeline: ingestion, indexing, retrieval
 # =============================================================================
+
+
+# =============================================================================
+# KNOWLEDGE
+# =============================================================================
+class KnowledgeError(OrqestraError):
+    """Base for knowledge base, vector store and document loader failures. ``knowledge`` names the knowledge base
+    (or collection) and ``store`` the vector store ("sqlite", "qdrant" ...) when known. A vector database that cannot
+    be reached raises ``StorageConnectionError`` instead, which is retryable."""
+    code = "knowledge_error"
+    default_message = "A knowledge operation failed."
+
+    def __init__(self, message: str | None = None, *, knowledge: str = "", store: str = "", raw_error: Any = None) -> None:
+        super().__init__(message)
+        self.knowledge = knowledge
+        self.store = store
+        self.raw_error = raw_error
+        if isinstance(raw_error, BaseException) and self.__cause__ is None:
+            self.__cause__ = raw_error
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "knowledge": self.knowledge, "store": self.store}
+
+
+class EmbeddingMismatchError(KnowledgeError):
+    """A collection was built with a different embedding model or vector size than the one now used.
+
+    Vectors from two models cannot be compared, so mixing them would return wrong results silently. Use the model the
+    collection was built with, or build a new collection (or ``rebuild()``) with the new one."""
+    code = "embedding_mismatch"
+    default_message = "This collection was built with a different embedding model."
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        expected: str | int | None = None,
+        actual: str | int | None = None,
+        knowledge: str = "",
+        store: str = "",
+    ) -> None:
+        self.expected = expected
+        self.actual = actual
+        text = f"'{knowledge or 'this collection'}' was built with {expected!r}, but {actual!r} is used now. Use the same embedding model, or rebuild the collection."
+        super().__init__(message or text, knowledge=knowledge, store=store)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "expected": self.expected, "actual": self.actual}
+
+
+class UnsupportedFilterError(KnowledgeError, ValueError):
+    """A metadata filter that is malformed, or that this vector store cannot run. Raised before any call."""
+    code = "unsupported_filter"
+    default_message = "This metadata filter cannot be used here."
+
+
+class DocumentLoadError(KnowledgeError):
+    """A file or web address could not be read into documents: missing, unreadable, an unsupported kind, or a reader
+    that needs an extra (the message names the ``pip install`` line). ``source`` is the path or address."""
+    code = "document_load_failed"
+    default_message = "The document could not be read."
+
+    def __init__(self, message: str | None = None, *, source: str = "", raw_error: Any = None) -> None:
+        self.source = source
+        super().__init__(message, raw_error=raw_error)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "source": self.source}
 
 
 # =============================================================================

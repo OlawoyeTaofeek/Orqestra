@@ -144,6 +144,8 @@ __all__ = [
     "ToolOutcomeChecked",
     "ToolUndone",
     "HandoffOccurred",
+    "KnowledgeIndexed",
+    "KnowledgeSearched",
     "ToolRequested",
     "ToolStarted",
     "UnknownEvent",
@@ -1322,6 +1324,45 @@ class LLMContent(Event):
 EXPLICIT_ONLY_EVENTS: frozenset[str] = frozenset({"llm.text.delta", "llm.content"})
 
 
+class KnowledgeIndexed(Event):
+    """Documents were added to a knowledge base: how many, how many chunks were embedded, and what it cost.
+
+    ``unchanged`` counts documents already indexed with the same text (nothing was embedded for them); ``skipped``
+    lists sources that could not be read, with the reason, so a folder import never loses files silently.
+    """
+
+    type: Literal["knowledge.indexed"] = "knowledge.indexed"
+    knowledge: str
+    store: str
+    documents: int = Field(default=0, ge=0)
+    chunks: int = Field(default=0, ge=0)
+    unchanged: int = Field(default=0, ge=0)
+    skipped: list[str] = Field(default_factory=list)
+    embedding_model: str | None = None
+    cost_usd: float | None = None
+    duration_ms: float | None = Field(default=None, ge=0)
+    _summary_fields: ClassVar[tuple[str, ...]] = ("knowledge", "documents", "chunks")
+
+
+class KnowledgeSearched(Event):
+    """One search of a knowledge base: the mode, and each hit's chunk id, source and score.
+
+    The question itself is not in the event (it may hold personal data); ``query_chars`` gives its length.
+    """
+
+    type: Literal["knowledge.searched"] = "knowledge.searched"
+    knowledge: str
+    store: str
+    mode: str
+    k: int = Field(ge=1)
+    query_chars: int = Field(default=0, ge=0)
+    hits: list[dict[str, Any]] = Field(default_factory=list)
+    embedding_model: str | None = None
+    cost_usd: float | None = None
+    duration_ms: float | None = Field(default=None, ge=0)
+    _summary_fields: ClassVar[tuple[str, ...]] = ("knowledge", "mode", "k")
+
+
 class CustomEvent(Event):
     """An application-defined event. ``name`` identifies it; ``data`` is JSON-safe payload."""
 
@@ -1376,6 +1417,8 @@ AnyEvent = Annotated[
     | MessageAdded
     | LLMTextDelta
     | LLMContent
+    | KnowledgeIndexed
+    | KnowledgeSearched
     | CustomEvent
     | UnknownEvent,
     Field(discriminator="type"),

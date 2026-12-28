@@ -13,7 +13,7 @@ from orqestra.core.errors import FeatureNotBuiltError, ModuleNotBuiltError
 PACKAGE = Path(__file__).resolve().parents[3] / "src" / "orqestra"
 
 PLANNED = [
-    "orqestra.rag", "orqestra.rag.vectorstores.base", "orqestra.flows.flow", "orqestra.memory", "orqestra.evaluation",
+    "orqestra.flows.flow", "orqestra.memory", "orqestra.evaluation",
     "orqestra.runtime.journal", "orqestra.integrations.paystack", "orqestra.gateway", "orqestra.browser",
     "orqestra.cli.commands.run", "orqestra.ui.api.runs", "orqestra.llm.providers.azure_openai",
     "orqestra.llm.providers.cohere", "orqestra.observability.exporters.cloud",
@@ -34,7 +34,7 @@ def test_a_planned_module_fails_clearly(module: str) -> None:
 
 
 def test_built_packages_still_import() -> None:
-    built = ("orqestra.cli.main", "orqestra.cli.commands.traces", "orqestra.cli.commands.ui", "orqestra.ui", "orqestra.observability", "orqestra.llm.providers")
+    built = ("orqestra.knowledge", "orqestra.knowledge.stores", "orqestra.cli.main", "orqestra.cli.commands.traces", "orqestra.cli.commands.ui", "orqestra.ui", "orqestra.observability", "orqestra.llm.providers")
 
     for module in built:
         importlib.import_module(module)

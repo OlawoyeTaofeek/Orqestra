@@ -37,7 +37,8 @@ Change `"openai:gpt-4o-mini"` to `"gemini:gemini-3.5-flash-lite"`, `"anthropic:c
    - [15. Agents](#15-agents) · [16. Teams of agents](#16-teams-of-agents) · [17. MCP](#17-mcp-servers) ·
      [18. Guardrails and hooks](#18-guardrails-and-hooks) · [19. Runs that wait for a person](#19-runs-that-wait-for-a-person-and-survive-a-crash)
    - [20. Watching and tracing](#20-watching-a-run-and-keeping-traces) · [21. Media](#21-embeddings-images-speech-and-video) ·
-     [22. Testing](#22-testing-without-a-network-a-key-or-a-bill) · [23. Async](#23-async-code)
+     [22. Testing](#22-testing-without-a-network-a-key-or-a-bill) · [23. Async](#23-async-code) ·
+     [24. Knowledge](#24-knowledge-search-your-own-documents)
 5. [Planned: designed but not built yet](#planned-designed-but-not-built-yet)
 6. [Built for Africa](#built-for-africa-usable-worldwide)
 7. [Learn more](#learn-more) · [Develop](#develop) · [Licence](#licence)
@@ -88,10 +89,11 @@ built with known gaps; "Planned" means designed but not in the package yet: impo
 | Durable runs: pause for approval, resume days later in another process | **Partial** | SQLite checkpointer; Postgres checkpointer, replay and fork are planned |
 | Guardrails and hooks | **Partial** | the hook system is built; ready-made guardrails are planned |
 | Live console view, stored traces, OTLP export, local trace UI, `orqestra` CLI | **Built** | OTLP payload tested offline, not yet against LangSmith, Arize or Phoenix |
-| Embeddings, images, speech, transcription, video | **Partial** | Hugging Face only; not yet counted in budgets or traces |
+| Embeddings, images, speech, transcription, video | **Partial** | embeddings through OpenAI, Mistral, Together, Fireworks, Qwen, Ollama and Hugging Face; the other kinds through Hugging Face only. A knowledge base's embedding calls count in budgets and traces; direct `oq.embed` calls do not yet |
 | Testing without network (`FakeProvider`) | **Built** | record and replay is planned |
 | Chains (`>>`), flows (graphs) | **Planned** | [see below](#chains-and-flows) |
-| Knowledge (RAG), vector stores, long-term memory | **Planned** | [see below](#knowledge-rag-vector-stores-and-memory) |
+| Knowledge (RAG): loaders, splitters (text, Markdown, 31 code languages, tokens, semantic), embeddings, five vector stores, dense, keyword and hybrid search, search as a tool | **Built** | Qdrant and Chroma tested against real servers (Docker, `chroma run`), not yet against Qdrant Cloud or Chroma Cloud; rerankers are planned |
+| Long-term memory | **Planned** | [see below](#long-term-memory-and-rerankers) |
 | Evaluations and datasets, versioned prompts | **Planned** | [see below](#evaluations-datasets-and-prompts) |
 | Deep-agent harness, browser and computer use | **Planned** | [see below](#deep-agents-browser-and-computer-use) |
 | Model proxy, cloud, fine-tuning, channels and payments | **Planned** | [see below](#proxy-cloud-fine-tuning-channels) |
@@ -120,7 +122,9 @@ Every model provider works with the plain install. Optional extras add libraries
 | `orqestra[redis]` | a session store on Redis, with expiry |
 | `orqestra[huggingface]` | embeddings, images, speech, transcription and video through Hugging Face |
 | `orqestra[openai]`, `orqestra[anthropic]`, `orqestra[gemini]`, ... (one per provider) | nothing today: every provider already works with the plain install. The extras exist so the instruction stays valid if a provider ever needs a library of its own |
-| `orqestra[pgvector]`, `orqestra[qdrant]`, `orqestra[chroma]`, `orqestra[pinecone]`, ... | **nothing yet.** Vector stores are planned, not built. Each extra gets its library in the release that adds its store |
+| `orqestra[pdf]` | reading PDFs into a knowledge base |
+| `orqestra[qdrant]`, `orqestra[chroma]`, `orqestra[faiss]` | those vector stores for a knowledge base (the in-memory and SQLite stores need nothing) |
+| `orqestra[pgvector]`, `orqestra[pinecone]`, `orqestra[weaviate]`, ... | **nothing yet.** Those stores are planned; each extra gets its library in the release that adds its store |
 
 ### Set your key
 
@@ -947,6 +951,54 @@ asyncio.run(main())
 
 The sync versions work everywhere, including inside Jupyter's running event loop.
 
+### 24. Knowledge: search your own documents
+
+A knowledge base reads your files, cuts them into chunks, embeds them and stores them, then finds the right passages
+by meaning and by exact words. Give the search to an agent and its answers cite where they came from.
+
+```python
+import orqestra as oq
+from orqestra.knowledge import F, KnowledgeBase
+
+kb = KnowledgeBase("shop-docs", embedder="openai:text-embedding-3-small")  # stored in a local SQLite file
+
+kb.add("policies/")                  # .md .txt .html .csv .json .pdf, folders, or https:// pages
+kb.add_text("We open 8am to 6pm, Monday to Saturday.", source="opening-hours")
+
+for hit in kb.search("Can I return shoes after 10 days?", k=3):
+    print(hit.rank, hit.source, hit.chunk.page, hit.text[:80])
+
+kb.search("ORD-1001", mode="keyword")                    # exact codes and names
+kb.search("delivery", filter=F("lang") == "yo")          # metadata filters, the same on every store
+
+agent = oq.Agent(
+    "openai:gpt-4o-mini",
+    tools=[kb.as_tool("search_policies", "The shop's refund, delivery and warranty policies.")],
+)
+result = agent.run("My blender arrived broken. What can I do?")
+print(result.output, [c.title for c in result.citations])
+```
+
+- **Search.** `mode="auto"` (the default) fuses meaning and words when the store can rank words (hybrid search);
+  `"dense"`, `"keyword"` and `"hybrid"` choose one. `mmr=0.5` gives varied passages instead of near-copies.
+- **Stores.** One interface, five stores. In-memory and SQLite need nothing; `FaissStore`, `QdrantStore` and
+  `ChromaStore` come with their extras. Change one argument to move: `store=oq.knowledge.stores.QdrantStore(url=...)`.
+  Qdrant ranks keywords itself (BM25) and works with Qdrant Cloud's strict mode; Chroma works with its tenants,
+  databases and Chroma Cloud's limits. Other databases can be added by any package, without changing Orqestra
+  (`orqestra.vector_stores` entry point).
+- **Splitting.** Paragraphs and sentences in many scripts, Markdown sections, code in 31 languages, sizes in tokens,
+  or cuts where the topic changes (`split.semantic`). Every chunk keeps its exact position for citations.
+- **Adding is safe to repeat.** An unchanged document is skipped (nothing is paid for twice); a changed one replaces
+  all of its old chunks. A collection remembers its embedding model and refuses another one.
+- **Tenants.** With `attributes={"tenant": "shop-42"}` on the run context, a run adds and finds only that shop's
+  documents. The tenant comes from your code; the search tool cannot widen it.
+- **Safety and cost.** Passages reach the model marked as untrusted data, embedding calls count against the run's
+  budget, and every search is a trace event (ids, sources and scores, not the question).
+- **Offline.** `HashingEmbedder()` matches words with no model and no network, for tests and demos. For real meaning
+  on a laptop with no internet, use a local model: `embedder="ollama:nomic-embed-text"`.
+
+The full guide, with every store and option: [docs/guides/knowledge.md](https://github.com/OlawoyeTaofeek/Orqestra/blob/main/docs/guides/knowledge.md).
+
 ---
 
 ## Planned: designed but not built yet
@@ -976,24 +1028,12 @@ that pauses the flow. The same flow will be writable in Python and in YAML, expo
 from any saved step ("time travel"). Durable plain Python with `@oq.task` (?) is planned too, for work that does not
 need a graph.
 
-### Knowledge (RAG), vector stores and memory
+### Long-term memory and rerankers
 
-A knowledge base will load PDFs, Word files, HTML, Markdown, CSV and web pages (with OCR for scans), split them, embed
-them and store them in the vector store you choose: in-memory and SQLite first, then pgvector, Qdrant, Chroma and
-Pinecone (the install extras already exist and install nothing yet). Search will combine keywords and vectors, then
-rerank, and answers will cite the page they came from.
-
-```python
-# PLANNED - not available yet
-kb = oq.knowledge.create("policies", store=oq.stores.qdrant(url=...), embedder=oq.embed("..."))   # (?)
-kb.add("./policies/")                                                                              # (?)
-
-agent = oq.Agent("openai:gpt-4o-mini", tools=[kb.retriever().as_tool("search_policies", "Company policies")])  # (?)
-```
-
-Tenant isolation will come from the run context, never from the model, and retrieved text will be marked untrusted.
 **Long-term memory** (facts about a user, past episodes, what worked) will be separate from sessions, with `remember`
-and `recall` tools that can require approval.
+and `recall` tools that can require approval, built on the knowledge base above. **Rerankers** (Cohere, Jina, a local
+cross-encoder), query rewriting, OCR for scanned PDFs, Word documents, knowledge bases in `llm.yml`, and stores for
+pgvector and Pinecone are planned for the knowledge base.
 
 ### Evaluations, datasets and prompts
 

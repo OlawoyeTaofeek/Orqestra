@@ -47,8 +47,9 @@ class _Database:
 
         if self.path == ":memory:" or self.path.startswith("file::memory:"):
             raise ValueError(
-                "A SQLite store needs a file: an in-memory SQLite database is private to one connection, so it "
-                "could not be shared. Use InMemoryBudgetStore or InMemoryIdempotencyStore for one process."
+                "A SQLite store needs a file path such as 'runs.db': an in-memory SQLite database is private to one "
+                "connection, so it could not be shared. For data that lives only in this process, use the matching "
+                "in-memory store instead (InMemoryCheckpointer, InMemoryBudgetStore, MemoryStore ...)."
             )
         self.timeout = timeout
         self._local = threading.local()
