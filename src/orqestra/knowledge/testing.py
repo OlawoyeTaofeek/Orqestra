@@ -79,7 +79,25 @@ async def _make(make_store: Callable[[], VectorStore | Awaitable[VectorStore]]) 
 
 
 async def check_vector_store(make_store: Callable[[], VectorStore | Awaitable[VectorStore]]) -> None:
-    """Run every rule against a fresh store from ``make_store``. Raises ``AssertionError`` on the first broken rule."""
+    """Check that a vector store follows every rule of the ``VectorStore`` interface.
+
+    Run it in your test suite when you write a store for a new database. It creates collections whose names start
+    with ``oq-conformance``, removes them afterwards and closes the store.
+
+    Args:
+        make_store: Returns a new store, or an awaitable giving one.
+
+    Raises:
+        AssertionError: The first rule broken, described in the message.
+
+    Example:
+        ```python
+        from orqestra.knowledge.stores import MemoryStore
+        from orqestra.knowledge.testing import check_vector_store
+
+        await check_vector_store(MemoryStore)
+        ```
+    """
     store = await _make(make_store)
 
     try:

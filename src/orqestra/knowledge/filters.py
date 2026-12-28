@@ -76,7 +76,19 @@ def _parts(node: object, kind: type) -> tuple[Filter, ...]:
 
 @dataclass(frozen=True, slots=True)
 class Compare(_Combinable):
-    """``field <op> value``. ``value`` is a tuple for ``in`` and ``nin``."""
+    """One condition on one field: ``field <op> value``.
+
+    Usually written with ``F``, as in ``F("year") >= 2020``.
+
+    Attributes:
+        field: The metadata key.
+        op: ``"eq"``, ``"ne"``, ``"gt"``, ``"gte"``, ``"lt"``, ``"lte"``, ``"in"`` or ``"nin"``.
+        value: The value compared with; a tuple for ``in`` and ``nin``.
+
+    Raises:
+        UnsupportedFilterError: The field is empty, the value has an unsupported type, or a range operator was
+            given something that is not a number.
+    """
 
     field: str
     op: Operator
@@ -101,7 +113,11 @@ class Compare(_Combinable):
 
 @dataclass(frozen=True, slots=True)
 class And(_Combinable):
-    """Every item matches."""
+    """A filter that matches when every one of its conditions matches. Written ``a & b``.
+
+    Attributes:
+        items: The conditions, at least one.
+    """
 
     items: tuple[Filter, ...]
 
@@ -112,7 +128,11 @@ class And(_Combinable):
 
 @dataclass(frozen=True, slots=True)
 class Or(_Combinable):
-    """At least one item matches."""
+    """A filter that matches when at least one of its conditions matches. Written ``a | b``.
+
+    Attributes:
+        items: The conditions, at least one.
+    """
 
     items: tuple[Filter, ...]
 
@@ -123,7 +143,11 @@ class Or(_Combinable):
 
 @dataclass(frozen=True, slots=True)
 class Not(_Combinable):
-    """The item does not match."""
+    """A filter that matches exactly when its condition does not. Written ``~a``.
+
+    Attributes:
+        item: The condition negated.
+    """
 
     item: Filter
 
@@ -133,11 +157,28 @@ FilterLike: TypeAlias = Filter | Mapping[str, Any]
 
 
 class F:
-    """A metadata field, for writing filters with Python operators: ``F("year") >= 2020``."""
+    """A metadata field, used to write filters with Python's own operators.
+
+    Comparisons (``==``, ``!=``, ``>``, ``>=``, ``<``, ``<=``) and ``is_in`` / ``not_in`` give conditions, which
+    combine with ``&``, ``|`` and ``~``. Put each comparison in brackets when combining, because ``&`` binds more
+    tightly than ``==`` in Python.
+
+    Args:
+        name: The metadata key.
+
+    Example:
+        ```python
+        from orqestra.knowledge import F
+
+        recent = (F("year") >= 2020) & F("kind").is_in(["policy", "faq"])
+        kb.search("returns", filter=recent)
+        ```
+    """
 
     __slots__ = ("name",)
 
     def __init__(self, name: str) -> None:
+        """Refer to the metadata field ``name``."""
         self.name = name
 
     def __eq__(self, value: Scalar) -> Compare:  # type: ignore[override]
@@ -159,9 +200,25 @@ class F:
         return Compare(self.name, "lte", value)
 
     def is_in(self, values: Iterable[Scalar]) -> Compare:
+        """Match when the field equals any of ``values``.
+
+        Args:
+            values: The accepted values; at least one.
+
+        Returns:
+            A condition.
+        """
         return Compare(self.name, "in", tuple(values))
 
     def not_in(self, values: Iterable[Scalar]) -> Compare:
+        """Match when the field equals none of ``values``, or is missing.
+
+        Args:
+            values: The excluded values; at least one.
+
+        Returns:
+            A condition.
+        """
         return Compare(self.name, "nin", tuple(values))
 
     __hash__ = None  # type: ignore[assignment]
@@ -177,7 +234,26 @@ def _check_scalar(field: str, value: object) -> None:
 
 # ------------------------------------------------------------------ parsing
 def to_filter(value: FilterLike | None) -> Filter | None:
-    """A ``Filter`` from a filter or a dictionary. ``None`` and ``{}`` mean "no filter"."""
+    """Turn a filter or a dictionary into a ``Filter``.
+
+    The dictionary form is the one Chroma and MongoDB use, handy in settings files.
+
+    Args:
+        value: A ``Filter``, a dictionary, or None.
+
+    Returns:
+        A ``Filter``, or None for None and ``{}``.
+
+    Raises:
+        UnsupportedFilterError: The dictionary has an unknown operator or a malformed condition.
+
+    Example:
+        ```python
+        from orqestra.knowledge.filters import to_filter
+
+        node = to_filter({"lang": "yo", "year": {"$gte": 2020}})
+        ```
+    """
     if value is None:
         return None
 
@@ -244,7 +320,14 @@ def _parse_entry(key: str, value: Any) -> Filter:
 
 
 def all_of(*filters: FilterLike | None) -> Filter | None:
-    """The filters joined with ``and``, skipping ``None``."""
+    """Join filters with "and", skipping the empty ones.
+
+    Args:
+        *filters: Filters, dictionaries or None.
+
+    Returns:
+        One ``Filter``, or None when all were empty.
+    """
     parts = [f for f in (to_filter(item) for item in filters) if f is not None]
 
     if not parts:
@@ -254,7 +337,14 @@ def all_of(*filters: FilterLike | None) -> Filter | None:
 
 
 def operators_in(node: Filter) -> set[str]:
-    """Every operator ``node`` uses (``"eq"``, ``"and"``, ``"not"`` ...), to check a store can run it."""
+    """Every operator a filter uses, so a store can check it is able to run it.
+
+    Args:
+        node: The filter.
+
+    Returns:
+        A set such as ``{"eq", "and", "not"}``.
+    """
     if isinstance(node, Compare):
         return {node.op}
 
@@ -286,7 +376,24 @@ def _number(value: object) -> float | None:
 
 
 def matches(node: Filter | None, metadata: Mapping[str, Any]) -> bool:
-    """Whether a record with ``metadata`` passes ``node``, by the rules in this module's docstring."""
+    """Whether a record passes a filter, by the rules in this module's documentation.
+
+    Args:
+        node: The filter, or None, which matches everything.
+        metadata: The record's metadata.
+
+    Returns:
+        True when it passes.
+
+    Example:
+        ```python
+        from orqestra.knowledge import F
+        from orqestra.knowledge.filters import matches
+
+        matches(F("year") >= 2020, {"year": 2024})     # True
+        matches(F("draft") == True, {"draft": 1})      # False: 1 is not True
+        ```
+    """
     if node is None:
         return True
 

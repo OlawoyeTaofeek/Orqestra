@@ -67,6 +67,15 @@ class HandoffRecord:
 class AgentResult(Generic[OutputT]):
     """The outcome of one agent run.
 
+    ``Agent.run`` returns one; so do ``resume``, ``stream.result`` and each item of ``batch``. Printing it shows
+    one line per step: each model call, each tool call with its arguments and result, and the answer.
+
+    Besides the attributes below, these properties are often useful: ``cost_usd`` (every model call, agents
+    used as tools included), ``executions`` (every tool call), ``citations`` (the sources tools found),
+    ``finished``, ``paused`` and ``pending_approvals`` (a durable run waiting for a person), ``last_agent``,
+    ``attempts`` and ``reasoning``. ``to_dict()`` and ``to_json()`` give a JSON-safe summary that never
+    includes system prompts.
+
     Attributes:
         output: The answer: an instance of the last agent's ``output_type``, or the text when it has none.
         text: The answer as text (the JSON of a typed answer).
@@ -81,6 +90,18 @@ class AgentResult(Generic[OutputT]):
         session_id: The session it continued, if any.
         usage: Tokens and cost of every model call, including those of agents used as tools.
         trace_id: The trace this run belongs to (its events and spans carry it).
+
+    Example:
+        ```python
+        result = agent.run("Where is ORD-1001?")
+
+        print(result.output, result.stop_reason)   # the answer, and "final" when the model answered
+        print(result.cost_usd, result.usage.total_tokens)
+        for call in result.executions:
+            print(call.call.name, call.result.content)
+
+        follow_up = agent.run([*result.messages, oq.user("When will it arrive?")])
+        ```
     """
 
     output: OutputT

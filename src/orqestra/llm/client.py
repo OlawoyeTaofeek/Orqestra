@@ -102,6 +102,24 @@ __all__ = ["LLM"]
 class LLM:
     """A client for one model, or for several with routing and fallback.
 
+    ``LLM`` is the object your application talks to. It turns a ``"provider:model"`` string into a working
+    client and wraps every call with what production code needs:
+
+    - the request is checked against what the model can do before anything is sent;
+    - hooks run around the call, and every step is announced as an event;
+    - the call's worst-case cost is reserved on the run's budget first;
+    - a busy model is retried, and a model that fails for good hands over to the next one;
+    - typed output is parsed into your Pydantic class (``response.parsed``);
+    - the answer carries its tokens, its cost and where that price came from.
+
+    The same code runs on every provider: change the string, and nothing else changes. A client is cheap to
+    create, reusable and safe to share between concurrent calls. Every method has a sync and an async form
+    (``chat`` / ``achat``, ``stream`` / ``astream``); the sync ones also work inside Jupyter.
+
+    **One model or many.** ``LLM("openai:gpt-4o-mini")`` always uses that model. ``LLM(models=[...])`` lets the
+    router pick the order for each request, and a model that fails for good hands over to the next. Naming a
+    model (``LLM("x")`` or ``chat(..., model="x")``) turns routing and fallback off; retries apply either way.
+
     Args:
         model: Use exactly this model: ``"provider:model"``, or an id from your configuration.
         models: One model or a list (each a ``"provider:model"`` string or a ``Model(...)``). Without ``model``,
@@ -115,6 +133,44 @@ class LLM:
         hooks: ``HookManager`` run around every call.
         bus: Where events go (``llm.bus.subscribe(...)``).
         clock: Time source (``FakeClock`` in tests).
+        rng: Random numbers for retry jitter. Replace it only in tests.
+
+    Example:
+        One model:
+
+        ```python
+        import orqestra as oq
+
+        llm = oq.LLM("openai:gpt-4o-mini")
+        answer = llm.chat("Say good morning in Yoruba.")
+
+        print(answer.text)       # for example: E kaaro
+        print(answer.cost_usd)   # what the call cost in dollars, or None when the price is unknown
+        ```
+
+        Several models, cheapest first, with retry and fallback:
+
+        ```python
+        llm = oq.LLM(
+            models=["openai:gpt-4o-mini", "gemini:gemini-3.5-flash-lite"],
+            routing=oq.Routing(strategy="cost"),
+            retry=oq.Retry(max_attempts=3),
+            fallback=oq.Fallback(cooldown=60),
+        )
+        answer = llm.chat("Hello!")
+        print(answer.provider, answer.attempts)   # who answered, and every attempt on the way
+        ```
+
+        Close the client when you are done with it, or use it as a context manager:
+
+        ```python
+        with oq.LLM("ollama:llama3.2") as llm:
+            print(llm.chat("Hi").text)
+        ```
+
+    See Also:
+        ``Model`` to give a model an id and its own settings, ``Routing``, ``Retry`` and ``Fallback`` for the
+        policies, and ``RunContext`` and ``Budget`` for spending limits.
     """
 
     def __init__(
@@ -309,9 +365,25 @@ class LLM:
         return context or current_run_context() or self.new_context()
 
     def new_context(self, **options: Any) -> RunContext:
-        """A fresh run on this client's event bus and clock, with the ``budget:`` limits of the settings file.
+        """Start a new run on this client's event bus and clock.
 
-        ``options`` are passed to ``RunContext`` (``budget=`` replaces the settings' limits).
+        The run gets the ``budget:`` limits of your settings file, unless you pass ``budget=``. Pass the result as
+        ``context=`` to group several calls into one run: they then share one budget, one deadline and one
+        cancellation token.
+
+        Args:
+            **options: Passed to ``RunContext`` (``budget``, ``timeout``, ``attributes``, ``deps``...).
+
+        Returns:
+            A new ``RunContext``.
+
+        Example:
+            ```python
+            run = llm.new_context(budget=oq.Budget(max_cost_usd=0.10))
+            llm.chat("First question", context=run)
+            llm.chat("Second question", context=run)
+            print(run.budget.cost_usd)   # both calls together
+            ```
         """
         options.setdefault("bus", self.bus)
         options.setdefault("clock", self.clock)
@@ -416,7 +488,10 @@ class LLM:
         context: RunContext | None = None,
         **options: Any,
     ) -> ChatResponse:
-        """Send a prompt and return the complete response.
+        """Send a prompt and wait for the complete answer.
+
+        Use ``chat`` for the same call from synchronous code, and ``astream`` to show the answer while it is
+        written.
 
         Args:
             prompt: A string, a list of messages (``[system("..."), user("...")]``), or a ``ChatRequest``.
@@ -431,6 +506,27 @@ class LLM:
             RoutingError: No configured model could take the request (the message says why for each).
             UnsupportedFeatureError: The model cannot do what the request needs (checked before the network).
             StructuredOutputError: ``response_format`` was a schema and the answer did not fit.
+            BudgetExceededError: The call could break a spending limit of the run; nothing was sent.
+
+        Returns:
+            The ``ChatResponse``: ``text``, ``parsed`` (with ``response_format``), ``tool_calls``, ``usage``,
+            ``cost_usd``, ``provider``, ``model``, ``attempts`` and ``latency_ms``.
+
+        Example:
+            ```python
+            import asyncio
+
+            import orqestra as oq
+
+
+            async def main() -> None:
+                llm = oq.LLM("openai:gpt-4o-mini")
+                answer = await llm.achat("Name three Nigerian dishes.", system="Answer in one line.", max_tokens=50)
+                print(answer.text, answer.usage.total_tokens)
+
+
+            asyncio.run(main())
+            ```
         """
         ctx = self._context(context)
         plan, model_cls = self._plan(prompt, model, options)
@@ -438,7 +534,29 @@ class LLM:
         return await self._chat(ctx, plan, model_cls)
 
     def chat(self, prompt: Any, *, model: str | None = None, context: RunContext | None = None, **options: Any) -> ChatResponse:
-        """Synchronous ``achat``. Works in scripts, web handlers and Jupyter."""
+        """Send a prompt and wait for the complete answer (the synchronous form of ``achat``).
+
+        Works in scripts, web handlers and Jupyter notebooks. The arguments, return value and errors are those
+        of ``achat``.
+
+        Example:
+            ```python
+            from pydantic import BaseModel
+
+            import orqestra as oq
+
+
+            class Order(BaseModel):
+                customer: str
+                quantity: int
+                item: str
+
+
+            llm = oq.LLM("openai:gpt-4o-mini")
+            reply = llm.chat("I'm Chidi. Abeg send me 2 bags of rice.", response_format=Order, temperature=0)
+            print(reply.parsed)   # customer='Chidi' quantity=2 item='bags of rice'
+            ```
+        """
         return run_sync(self.achat(prompt, model=model, context=context, **options))
 
     async def _chat(self, ctx: RunContext, plan: RoutedPlan, model_cls: Any) -> ChatResponse:
@@ -681,14 +799,36 @@ class LLM:
     def astream(
         self, prompt: Any, *, model: str | None = None, context: RunContext | None = None, **options: Any
     ) -> ChatStream:
-        """Stream the response as events (``async for event in llm.astream("...")``).
+        """Stream the answer while it is written.
 
-        After the loop, ``stream.response`` is the complete ``ChatResponse``. A failure mid-stream
-        raises ``StreamInterruptedError`` with the text received so far in ``partial_text``.
+        Iterate the stream for every event (``TextDelta``, ``ReasoningDelta``, tool-call pieces, usage), or
+        ``stream.text()`` for the text alone. After the loop, ``stream.response`` is the complete
+        ``ChatResponse``, with its usage and cost.
 
         Until the model's first content arrives (text, reasoning or a tool call), a failure is handled as in
         ``achat``: it is retried, then the next model is tried, and you notice only the wait. After that a failure
         is always raised, because a second try would repeat what you already have.
+
+        Args:
+            prompt: A string, a list of messages, or a ``ChatRequest``.
+            model: Use exactly this model (no routing, no fallback).
+            context: The run this call belongs to. Defaults to the active run, else a fresh one.
+            **options: The options of ``achat``.
+
+        Returns:
+            A ``ChatStream`` to use with ``async for``. The request is sent when the loop starts.
+
+        Raises:
+            StreamInterruptedError: The connection failed after the first content; ``partial_text`` holds what
+                arrived. Also every error of ``achat``.
+
+        Example:
+            ```python
+            stream = llm.astream("Tell me a short story about a market.")
+            async for piece in stream.text():
+                print(piece, end="", flush=True)
+            print(stream.response.cost_usd)
+            ```
         """
         ctx = self._context(context)
         plan, model_cls = self._plan(prompt, model, {**options, "stream": True})
@@ -700,7 +840,20 @@ class LLM:
     def stream(
         self, prompt: Any, *, model: str | None = None, context: RunContext | None = None, **options: Any
     ) -> SyncChatStream:
-        """Synchronous ``astream``: ``for event in llm.stream("...")``."""
+        """Stream the answer while it is written (the synchronous form of ``astream``).
+
+        Example:
+            ```python
+            import orqestra as oq
+
+            stream = oq.LLM("openai:gpt-4o-mini").stream("Tell me a short story about a market.")
+            for piece in stream.text():
+                print(piece, end="", flush=True)
+
+            print()
+            print("cost:", stream.response.cost_usd)   # the full response, once the stream is read
+            ```
+        """
         return SyncChatStream(self.astream(prompt, model=model, context=context, **options))
 
     async def _stream_events(
@@ -864,18 +1017,30 @@ class LLM:
         return done
 
     def refresh_prices(self) -> dict[str, int | Exception]:
-        """Synchronous twin of ``arefresh_prices``. Inside a running event loop, use ``await llm.arefresh_prices()``."""
+        """Fetch the providers' live prices (the synchronous form of ``arefresh_prices``).
+
+        Example:
+            ```python
+            llm = oq.LLM("openrouter:openai/gpt-4o-mini")
+            print(llm.refresh_prices())   # {'openrouter': <models loaded>}, or the error for a provider that failed
+            ```
+        """
         return run_sync(self.arefresh_prices())
 
     # ================================================================ cleanup
     async def aclose(self) -> None:
-        """Close the providers this client created."""
+        """Close the network connections of the providers this client created.
+
+        Providers you passed in with ``providers=`` are left open: they belong to you. A closed client can still
+        be used; it opens new connections when needed.
+        """
         for provider in self._built.values():
             await provider.aclose()
 
         self._built.clear()
 
     def close(self) -> None:
+        """Close the network connections (the synchronous form of ``aclose``)."""
         run_sync(self.aclose())
 
     async def __aenter__(self) -> Self:

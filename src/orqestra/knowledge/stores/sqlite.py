@@ -131,18 +131,31 @@ def _where(collection: str, node: Filter | None) -> tuple[str, list[Any]]:
 
 
 class SQLiteStore:
-    """A vector store in a SQLite file.
+    """A vector store in one local SQLite file, with nothing to install. It is a knowledge base's default store.
+
+    Search is exact and comfortable up to roughly a hundred thousand chunks on a laptop. Keyword search uses
+    SQLite's full-text index, so hybrid search works with nothing else. Several processes may share the file.
 
     Args:
-        path: The database file (created with its folder if missing). Use ``MemoryStore`` for data that should not
+        path: The database file, created with its folder if missing. Use ``MemoryStore`` for data that should not
             be saved.
         timeout: Seconds to wait for another process's write to finish.
+
+    Example:
+        ```python
+        from orqestra.knowledge import KnowledgeBase
+        from orqestra.knowledge.stores import SQLiteStore
+
+        store = SQLiteStore("data/knowledge.db")
+        kb = KnowledgeBase("shop-docs", embedder="openai:text-embedding-3-small", store=store)
+        ```
     """
 
     name = "sqlite"
     capabilities = StoreCapabilities(keyword=True, persistent=True)
 
     def __init__(self, path: str | os.PathLike[str] = ".orqestra/knowledge.db", *, timeout: float = 30.0) -> None:
+        """Open the database file, creating it if needed. See the class documentation."""
         target = Path(path)
 
         if str(path) not in (":memory:",) and not str(path).startswith("file::memory:"):
@@ -197,15 +210,39 @@ class SQLiteStore:
     async def create_collection(
         self, name: str, *, dimension: int, metric: Metric = "cosine", metadata: Mapping[str, str] | None = None
     ) -> CollectionInfo:
+        """Create the collection, or return it when it exists with the same dimension and metric.
+
+        Args:
+            name: The collection's name.
+            dimension: The length of every vector.
+            metric: ``"cosine"``, ``"dot"`` or ``"euclidean"``.
+            metadata: Settings to record with it, such as the embedding model's name.
+
+        Returns:
+            The collection's settings.
+
+        Raises:
+            EmbeddingMismatchError: It exists with another dimension or metric.
+            KnowledgeError: The store does not support the metric.
+        """
         check_collection_name(name)
         check_metric(metric, self)
 
         return await asyncio.to_thread(self._create, name, dimension, metric, metadata)
 
     async def get_collection(self, name: str) -> CollectionInfo | None:
+        """The collection's settings.
+
+        Args:
+            name: The collection's name.
+
+        Returns:
+            The settings, or None when there is no such collection.
+        """
         return await asyncio.to_thread(self._info, name)
 
     async def list_collections(self) -> list[str]:
+        """The names of the collections in this store."""
         rows = await asyncio.to_thread(self._db.read, "SELECT name FROM oq_collections ORDER BY name")
 
         return [row[0] for row in rows]
@@ -217,6 +254,11 @@ class SQLiteStore:
             connection.execute("DELETE FROM oq_collections WHERE name = ?", (name,))
 
     async def drop_collection(self, name: str) -> None:
+        """Delete the collection and everything in it. Nothing happens if it does not exist.
+
+        Args:
+            name: The collection's name.
+        """
         await asyncio.to_thread(self._drop, name)
 
     # -------------------------------------------------------------- records
@@ -246,6 +288,15 @@ class SQLiteStore:
                 connection.execute("INSERT INTO oq_records_fts (rowid, text) VALUES (?, ?)", (rowid, record.text))
 
     async def upsert(self, collection: str, records: Sequence[VectorRecord]) -> None:
+        """Insert or replace records by id.
+
+        Args:
+            collection: The collection's name.
+            records: Records whose vectors have the collection's dimension.
+
+        Raises:
+            KnowledgeError: The collection does not exist, or a record has no id or a vector of the wrong size.
+        """
         if records:
             await asyncio.to_thread(self._upsert, collection, list(records))
 
@@ -280,6 +331,22 @@ class SQLiteStore:
         filter: Filter | None = None,
         include_vectors: bool = False,
     ) -> list[Match]:
+        """The ``k`` records nearest to ``vector`` that pass ``filter``, best first.
+
+        Args:
+            collection: The collection's name.
+            vector: The query vector.
+            k: The most results.
+            filter: A filter built with ``F``.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The matches, higher scores first.
+
+        Raises:
+            KnowledgeError: The collection does not exist or the vector has the wrong size.
+            UnsupportedFilterError: The store cannot run the filter.
+        """
         check_k(k)
         check_filter(self, filter)
 
@@ -303,6 +370,21 @@ class SQLiteStore:
         return [Match(self._record(row[:4], False), -float(row[4])) for row in rows]
 
     async def keyword_search(self, collection: str, text: str, *, k: int, filter: Filter | None = None) -> list[Match]:
+        """The ``k`` records that best match the words of ``text``, best first.
+
+        Args:
+            collection: The collection's name.
+            text: The search words.
+            k: The most results.
+            filter: A filter built with ``F``.
+
+        Returns:
+            The matches.
+
+        Raises:
+            KnowledgeError: The collection does not exist, or this store does not rank keywords.
+            UnsupportedFilterError: The store cannot run the filter.
+        """
         check_k(k)
         check_filter(self, filter)
 
@@ -336,6 +418,18 @@ class SQLiteStore:
         limit: int | None = None,
         include_vectors: bool = False,
     ) -> list[VectorRecord]:
+        """Read records by id, or every record that passes a filter.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids wanted. Missing ids are skipped.
+            filter: A filter built with ``F``.
+            limit: The most records to return.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The records.
+        """
         check_filter(self, filter)
 
         return await asyncio.to_thread(self._get, collection, list(ids) if ids is not None else None, filter, limit, include_vectors)
@@ -356,6 +450,16 @@ class SQLiteStore:
             connection.execute(f"DELETE FROM oq_records WHERE rowid IN (SELECT r.rowid FROM oq_records r WHERE {clause})", params)
 
     async def delete(self, collection: str, ids: Sequence[str] | None = None, *, filter: Filter | None = None) -> None:
+        """Delete records by id or by filter. When both are given, only listed ids that pass the filter are deleted.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids to delete.
+            filter: Delete what passes this filter.
+
+        Raises:
+            ValueError: Neither ``ids`` nor ``filter`` was given.
+        """
         if ids is None and filter is None:
             raise ValueError("delete() needs ids or a filter; to remove everything, drop the collection.")
 
@@ -369,11 +473,21 @@ class SQLiteStore:
         return int(self._db.read(f"SELECT COUNT(*) FROM oq_records r WHERE {clause}", tuple(params))[0][0])
 
     async def count(self, collection: str, *, filter: Filter | None = None) -> int:
+        """Count records.
+
+        Args:
+            collection: The collection's name.
+            filter: Count only what passes this filter.
+
+        Returns:
+            The number of records.
+        """
         check_filter(self, filter)
 
         return await asyncio.to_thread(self._count, collection, filter)
 
     async def close(self) -> None:
+        """Release connections and files. Safe to call twice."""
         self._db.close()
 
     def __repr__(self) -> str:

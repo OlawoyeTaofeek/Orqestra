@@ -6,6 +6,15 @@ every such change is listed here.
 
 ## [Unreleased]
 
+### Changed
+- **PDF pages count from 0.** `metadata["page"]`, `hit.chunk.page`, `Citation.provider_data["page"]` and the `pages=`
+  argument of `load_pdf` and `iter_pdf` start at 0. Text shown to people and models (`format_hits`, the search tool's
+  passages) still says page 1 for the first page. Change filters such as `F("page") >= 5` to `>= 4`. Re-adding an
+  existing PDF re-indexes it once, because its metadata changed.
+- **Qdrant payloads are `{page_content, metadata: {...}}`**, the layout LangChain uses, instead of flat keys with the
+  text in `_oq_text`. Every key is kept, inside `metadata`. Existing collections are still read and written in the old
+  layout; drop and add again to convert one. Raw Qdrant filters on new collections name `metadata.<key>`.
+
 ### Added
 - **Chains and prompt templates (`orqestra.chains`, also `oq.chains`).** `template(...)` builds messages with
   `{placeholders}` (literal braces as `{{ }}`; malformed placeholders refused when the template is created; missing
@@ -23,7 +32,7 @@ every such change is listed here.
   (`strip_repeated=`), `section` and `section_starts` from the PDF's bookmarks (sections reach chunks and citations),
   `pages=` for a subset, web addresses, and bytes. PDF pages from `load()` and `kb.add()` now carry `page_label`,
   `total_pages`, the sections and the PDF's own `title`, `author`, `subject`, `keywords`, `creator`, `producer`,
-  `creationdate` and `moddate`; `page` still counts from 1. PDF text now has invisible characters (soft hyphens,
+  `creationdate` and `moddate`; `page` now counts from 0 (see Changed). PDF text now has invisible characters (soft hyphens,
   zero-width spaces) removed and repeated headers stripped, so re-adding an existing PDF re-embeds its pages once.
 - `orqestra.knowledge.format_hits(hits)`: search hits as numbered passages for a prompt, labelled with title, section
   and page.

@@ -346,6 +346,9 @@ def _usage_amounts(usage: Usage) -> dict[str, float]:
 class Budget:
     """Spending limits for a run, a user or a tenant. Thread-safe, and shareable between workers.
 
+    Give a budget to a ``RunContext`` (or ``max_cost_usd=`` to an agent, which makes one). When a call could
+    break a limit, it is refused with ``BudgetExceededError`` before anything is sent, so nothing is paid.
+
     Any limit left as ``None`` is unlimited. ``warn_at`` is the fraction of
     ``max_cost_usd`` at which one warning is produced.
 
@@ -373,9 +376,20 @@ class Budget:
         hold_ttl: Seconds after which a reservation left by a crashed worker stops counting.
 
     Example:
-        >>> budget = Budget(max_cost_usd=0.50, max_llm_calls=20)
-        >>> ctx = RunContext(budget=budget)
-        >>> shared = Budget(max_cost_usd=100, name="tenant:acme", store=SQLiteBudgetStore("budgets.db"))
+        ```python
+        import orqestra as oq
+
+        budget = oq.Budget(max_cost_usd=0.50, max_llm_calls=20)
+        answer = oq.LLM("openai:gpt-4o-mini").chat("Hello!", context=oq.RunContext(budget=budget))
+        print(budget.cost_usd, budget.llm_calls, budget.remaining())
+        ```
+
+        A customer's budget above each of their runs, shared by every worker through one database:
+
+        ```python
+        customer = oq.Budget(max_cost_usd=5, name="customer:ada", store=oq.stores.SQLiteBudgetStore("budgets.db"))
+        run_budget = oq.Budget(max_cost_usd=0.10, parent=customer)   # spend counts on both
+        ```
     """
 
     def __init__(
@@ -801,7 +815,15 @@ _CURRENT: contextvars.ContextVar[RunContext | None] = contextvars.ContextVar("or
 
 
 class RunContext:
-    """Everything one run carries: ids, events, clock, budget, cancellation, deadline.
+    """Everything one run carries: ids, events, clock, budget, cancellation and deadline.
+
+    A run is one piece of work: a single model call, a tool loop, an agent with its whole team, or a chain.
+    Every call inside it shares the run's budget, deadline and cancellation, and every event it emits carries
+    the run's ids and ``attributes``. Agents and clients create a run for you; make one yourself when several
+    calls must share a limit, or to carry a tenant and your own objects into tools.
+
+    Pass it as ``context=`` to a call, or make it the active run for a block with ``activate()``: every call
+    in the block that is not given a context then joins it.
 
     Args:
         run_id, trace_id: Generated when omitted.
@@ -820,11 +842,22 @@ class RunContext:
             span of the run; never sent to the model and never put in events. Read with ``await ctx.secret(name)``.
 
     Example:
-        >>> ctx = RunContext(agent="support-bot", budget=Budget(max_cost_usd=1.0), timeout=60)
-        >>> with ctx.activate():
-        ...     ctx.check()                      # cancel / deadline / budget
-        ...     with ctx.span() as span:         # nested span, own span_id
-        ...         span.emit(LLMRequestStarted(request_id="req_1"))
+        ```python
+        import orqestra as oq
+
+        llm = oq.LLM("openai:gpt-4o-mini")
+        run = oq.RunContext(
+            budget=oq.Budget(max_cost_usd=0.50, max_llm_calls=20),
+            timeout=60,                           # seconds for the whole run
+            attributes={"tenant": "shop-42"},     # stamped on every event
+        )
+
+        llm.chat("Hello!", context=run)
+        with run.activate():                      # calls in this block join the run
+            llm.chat("And goodbye.")
+
+        print(run.budget.cost_usd, run.budget.llm_calls)   # both calls
+        ```
     """
 
     def __init__(

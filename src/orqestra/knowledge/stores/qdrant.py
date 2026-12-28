@@ -32,6 +32,12 @@ What it uses of Qdrant:
   backoff (``retries=``). Every call is safe to repeat: writes are upserts by id.
 * With the cosine metric Qdrant stores vectors normalised to length 1, so returned vectors are normalised.
 * The embedding model's name is kept in Qdrant's collection metadata.
+
+Each point's payload is ``{"page_content": "the text", "metadata": {...}}``, the layout LangChain uses, with your
+keys and Orqestra's own (``_document``, ``_source``, ``_chunk``, the original id ``_oq_id`` ...) inside ``metadata``.
+Filters are written with your key names (``F("page") >= 2``); the store adds the ``metadata.`` prefix. In Qdrant's
+own client or dashboard, write it yourself (``metadata.page``). Collections written by an earlier version, with a
+flat payload and the text in ``_oq_text``, are still read and written that way; drop and add again to convert one.
 """
 
 from __future__ import annotations
@@ -74,7 +80,10 @@ __all__ = ["KeywordMode", "QdrantStore"]
 KeywordMode = Literal["auto", "text", "sparse"]
 
 _ID = "_oq_id"
-_TEXT = "_oq_text"
+_TEXT = "page_content"
+_META = "metadata"
+_FLAT_TEXT = "_oq_text"  # the text key of collections written before the nested layout
+_LAYOUT = "oq_layout"  # collection metadata: "nested" for {page_content, metadata}
 _SPARSE = "oq-bm25"
 _MODE = "oq_keyword"  # collection metadata: "text", "sparse" or "none"
 _NAMESPACE = uuid.UUID("0b6c2a8e-3f4d-4e1a-9c7b-5d2e8f1a6b40")
@@ -167,12 +176,22 @@ def _is_not_found(exc: BaseException) -> bool:
 class _Collection:
     """What the store remembers about a collection: it never changes while the collection exists."""
 
-    __slots__ = ("indexed", "info", "mode")
+    __slots__ = ("indexed", "info", "mode", "nested")
 
-    def __init__(self, info: CollectionInfo, mode: str, indexed: set[str]) -> None:
+    def __init__(self, info: CollectionInfo, mode: str, indexed: set[str], nested: bool) -> None:
         self.info = info
         self.mode = mode
         self.indexed = indexed
+        self.nested = nested
+
+    @property
+    def prefix(self) -> str:
+        """What goes before a metadata key to reach it in the payload."""
+        return f"{_META}." if self.nested else ""
+
+    @property
+    def text_key(self) -> str:
+        return _TEXT if self.nested else _FLAT_TEXT
 
 
 class QdrantStore:
@@ -220,6 +239,7 @@ class QdrantStore:
         on_disk: bool = False,
         bm25_avg_len: float = 256.0,
     ) -> None:
+        """Set up the client. See the class documentation for the arguments."""
         self._models = _models()
 
         if keyword not in ("auto", "text", "sparse", None):
@@ -310,7 +330,7 @@ class QdrantStore:
 
                     if kind is not None:
                         indexed.add(field)
-                        await self.create_index(collection, field, kind)  # type: ignore[arg-type]
+                        await self.create_index(collection, field.removeprefix(f"{_META}."), kind)  # type: ignore[arg-type]
                         continue
 
                 if missing:
@@ -348,19 +368,19 @@ class QdrantStore:
         return {"store": self.name, "url": self.url or "local", "version": getattr(info, "version", None), "collections": len(collections)}
 
     # -------------------------------------------------------------- filters
-    def _condition(self, node: Filter) -> Any:
+    def _condition(self, node: Filter, prefix: str) -> Any:
         m = self._models
 
         if isinstance(node, And):
-            return m.Filter(must=[self._condition(item) for item in node.items])
+            return m.Filter(must=[self._condition(item, prefix) for item in node.items])
 
         if isinstance(node, Or):
-            return m.Filter(should=[self._condition(item) for item in node.items])
+            return m.Filter(should=[self._condition(item, prefix) for item in node.items])
 
         if isinstance(node, Not):
-            return m.Filter(must_not=[self._condition(node.item)])
+            return m.Filter(must_not=[self._condition(node.item, prefix)])
 
-        return self._compare(node)
+        return self._compare(Compare(prefix + node.field, node.op, node.value))
 
     def _equal(self, field: str, value: Scalar) -> Any:
         m = self._models
@@ -398,7 +418,7 @@ class QdrantStore:
 
         return m.FieldCondition(key=node.field, range=m.Range(**{node.op: float(node.value)}))  # type: ignore[arg-type]
 
-    def _filter(self, node: Filter | None, ids: Sequence[str] | None = None) -> Any:
+    def _filter(self, node: Filter | None, prefix: str, ids: Sequence[str] | None = None) -> Any:
         m = self._models
         must: list[Any] = []
 
@@ -406,7 +426,7 @@ class QdrantStore:
             must.append(m.HasIdCondition(has_id=[_point_id(i) for i in ids]))
 
         if node is not None:
-            must.append(self._condition(node))
+            must.append(self._condition(node, prefix))
 
         return m.Filter(must=must) if must else None
 
@@ -429,13 +449,18 @@ class QdrantStore:
         distance = {"Cosine": "cosine", "Dot": "dot", "Euclid": "euclidean"}.get(getattr(params.distance, "value", str(params.distance)), "cosine")
         metadata = {str(k): str(v) for k, v in (getattr(details.config, "metadata", None) or {}).items()}
         mode = metadata.pop(_MODE, None)
+        layout = metadata.pop(_LAYOUT, None)
         schema = dict(getattr(details, "payload_schema", None) or {})
+
+        # An earlier version recorded the keyword mode but no layout: its payloads are flat. A collection with neither
+        # was made outside Orqestra and is taken as nested, which is what LangChain writes.
+        nested = layout == "nested" or (mode is None and _FLAT_TEXT not in schema)
 
         if mode is None:  # made outside Orqestra, or by an older version: work out what it has
             sparse = getattr(details.config.params, "sparse_vectors", None) or {}
-            mode = "sparse" if _SPARSE in sparse else "text" if _TEXT in schema else "none"
+            mode = "sparse" if _SPARSE in sparse else "text" if _TEXT in schema or _FLAT_TEXT in schema else "none"
 
-        found = _Collection(CollectionInfo(name, int(params.size), distance, metadata), mode, set(schema))  # type: ignore[arg-type]
+        found = _Collection(CollectionInfo(name, int(params.size), distance, metadata), mode, set(schema), nested)  # type: ignore[arg-type]
         self._collections[name] = found
 
         return found
@@ -460,6 +485,21 @@ class QdrantStore:
     async def create_collection(
         self, name: str, *, dimension: int, metric: Metric = "cosine", metadata: Mapping[str, str] | None = None
     ) -> CollectionInfo:
+        """Create the collection, or return it when it exists with the same dimension and metric.
+
+        Args:
+            name: The collection's name.
+            dimension: The length of every vector.
+            metric: ``"cosine"``, ``"dot"`` or ``"euclidean"``.
+            metadata: Settings to record with it, such as the embedding model's name.
+
+        Returns:
+            The collection's settings.
+
+        Raises:
+            EmbeddingMismatchError: It exists with another dimension or metric.
+            KnowledgeError: The store does not support the metric.
+        """
         check_collection_name(name)
         check_metric(metric, self)
         existing = await self._load(name)
@@ -511,7 +551,7 @@ class QdrantStore:
             return created
 
         try:
-            await self._call("update_collection", lambda: self.client.update_collection(name, metadata={**dict(metadata or {}), _MODE: mode}))
+            await self._call("update_collection", lambda: self.client.update_collection(name, metadata={**dict(metadata or {}), _MODE: mode, _LAYOUT: "nested"}))
 
             if mode == "text":
                 await self._call(
@@ -529,7 +569,7 @@ class QdrantStore:
                 raw_error=exc,
             ) from exc
 
-        found = _Collection(CollectionInfo(name, dimension, metric, dict(metadata or {})), mode, {_TEXT} if mode == "text" else set())
+        found = _Collection(CollectionInfo(name, dimension, metric, dict(metadata or {})), mode, {_TEXT} if mode == "text" else set(), True)
         self._collections[name] = found
 
         return found
@@ -552,7 +592,9 @@ class QdrantStore:
 
         found = await self._require(collection)
 
-        if field in found.indexed or self._local:
+        path = found.prefix + field
+
+        if path in found.indexed or self._local:
             return
 
         m = self._models
@@ -562,20 +604,34 @@ class QdrantStore:
             "float": m.FloatIndexParams(type=m.FloatIndexType.FLOAT),
             "bool": m.BoolIndexParams(type=m.BoolIndexType.BOOL),
         }[kind]
-        await self._call("create_payload_index", lambda: self._index_call(collection, field, schema))
-        found.indexed.add(field)
+        await self._call("create_payload_index", lambda: self._index_call(collection, path, schema))
+        found.indexed.add(path)
 
     async def get_collection(self, name: str) -> CollectionInfo | None:
+        """The collection's settings.
+
+        Args:
+            name: The collection's name.
+
+        Returns:
+            The settings, or None when there is no such collection.
+        """
         found = await self._load(name)
 
         return found.info if found is not None else None
 
     async def list_collections(self) -> list[str]:
+        """The names of the collections in this store."""
         result = await self._call("get_collections", self.client.get_collections)
 
         return sorted(c.name for c in result.collections)
 
     async def drop_collection(self, name: str) -> None:
+        """Delete the collection and everything in it. Nothing happens if it does not exist.
+
+        Args:
+            name: The collection's name.
+        """
         self._collections.pop(name, None)
 
         if await self._call("collection_exists", lambda: self.client.collection_exists(name)):
@@ -583,10 +639,14 @@ class QdrantStore:
 
     # -------------------------------------------------------------- records
     @staticmethod
-    def _record(point: Any, include_vectors: bool) -> VectorRecord:
+    def _record(point: Any, include_vectors: bool, found: _Collection) -> VectorRecord:
         payload = dict(point.payload or {})
+        text = str(payload.pop(found.text_key, ""))
+
+        if found.nested:
+            payload = dict(payload.get(_META) or {})
+
         record_id = str(payload.pop(_ID, point.id))
-        text = str(payload.pop(_TEXT, ""))
         vector = point.vector if include_vectors else None
 
         if isinstance(vector, dict):  # the dense vector is the unnamed one; the sparse one is Orqestra's own
@@ -594,18 +654,30 @@ class QdrantStore:
 
         return VectorRecord(record_id, tuple(vector) if vector is not None else None, text, payload)
 
-    def _point(self, record: VectorRecord, mode: str) -> Any:
+    def _point(self, record: VectorRecord, found: _Collection) -> Any:
         m = self._models
         dense = [float(x) for x in record.vector or ()]
         vector: Any = dense
 
-        if mode == "sparse":
+        if found.mode == "sparse":
             indices, values = sparse_document(record.text, avg_len=self.bm25_avg_len)
             vector = {"": dense, _SPARSE: m.SparseVector(indices=indices, values=values)} if indices else {"": dense}
 
-        return m.PointStruct(id=_point_id(record.id), vector=vector, payload={**dict(record.metadata), _ID: record.id, _TEXT: record.text})
+        metadata = {**dict(record.metadata), _ID: record.id}
+        payload = {_TEXT: record.text, _META: metadata} if found.nested else {**metadata, _FLAT_TEXT: record.text}
+
+        return m.PointStruct(id=_point_id(record.id), vector=vector, payload=payload)
 
     async def upsert(self, collection: str, records: Sequence[VectorRecord]) -> None:
+        """Insert or replace records by id.
+
+        Args:
+            collection: The collection's name.
+            records: Records whose vectors have the collection's dimension.
+
+        Raises:
+            KnowledgeError: The collection does not exist, or a record has no id or a vector of the wrong size.
+        """
         if not records:
             return
 
@@ -613,7 +685,7 @@ class QdrantStore:
         check_records(found.info, records, store=self.name)
 
         for offset in range(0, len(records), _PAGE):
-            points = [self._point(r, found.mode) for r in records[offset : offset + _PAGE]]
+            points = [self._point(r, found) for r in records[offset : offset + _PAGE]]
             await self._call("upsert", functools.partial(self.client.upsert, collection, points=points, wait=True), collection=collection)
 
     async def search(
@@ -625,6 +697,22 @@ class QdrantStore:
         filter: Filter | None = None,
         include_vectors: bool = False,
     ) -> list[Match]:
+        """The ``k`` records nearest to ``vector`` that pass ``filter``, best first.
+
+        Args:
+            collection: The collection's name.
+            vector: The query vector.
+            k: The most results.
+            filter: A filter built with ``F``.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The matches, higher scores first.
+
+        Raises:
+            KnowledgeError: The collection does not exist or the vector has the wrong size.
+            UnsupportedFilterError: The store cannot run the filter.
+        """
         check_k(k)
         check_filter(self, filter)
         found = await self._require(collection)
@@ -633,7 +721,7 @@ class QdrantStore:
         if len(vector) != info.dimension:
             raise KnowledgeError(f"The query vector has {len(vector)} numbers; '{collection}' holds {info.dimension}.", knowledge=collection, store=self.name)
 
-        query = self._filter(filter)
+        query = self._filter(filter, found.prefix)
         result = await self._call(
             "query_points",
             lambda: self.client.query_points(
@@ -648,9 +736,24 @@ class QdrantStore:
         )
         sign = -1.0 if info.metric == "euclidean" else 1.0  # Qdrant reports the distance for Euclid; higher must be better
 
-        return [Match(self._record(point, include_vectors), sign * float(point.score)) for point in result.points]
+        return [Match(self._record(point, include_vectors, found), sign * float(point.score)) for point in result.points]
 
     async def keyword_search(self, collection: str, text: str, *, k: int, filter: Filter | None = None) -> list[Match]:
+        """The ``k`` records that best match the words of ``text``, best first.
+
+        Args:
+            collection: The collection's name.
+            text: The search words.
+            k: The most results.
+            filter: A filter built with ``F``.
+
+        Returns:
+            The matches.
+
+        Raises:
+            KnowledgeError: The collection does not exist, or this store does not rank keywords.
+            UnsupportedFilterError: The store cannot run the filter.
+        """
         check_k(k)
         check_filter(self, filter)
         found = await self._require(collection)
@@ -677,16 +780,16 @@ class QdrantStore:
                 return []
 
             query = m.TextQuery(text=m.TextQueryInput(query=text))
-            using = _TEXT
+            using = found.text_key
 
-        condition = self._filter(filter)
+        condition = self._filter(filter, found.prefix)
         result = await self._call(
             "query_points",
             lambda: self.client.query_points(collection, query=query, using=using, query_filter=condition, limit=k, with_payload=True),
             collection=collection,
         )
 
-        return [Match(self._record(point, False), float(point.score)) for point in result.points if point.score > 0]
+        return [Match(self._record(point, False, found), float(point.score)) for point in result.points if point.score > 0]
 
     async def get(
         self,
@@ -697,6 +800,18 @@ class QdrantStore:
         limit: int | None = None,
         include_vectors: bool = False,
     ) -> list[VectorRecord]:
+        """Read records by id, or every record that passes a filter.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids wanted. Missing ids are skipped.
+            filter: A filter built with ``F``.
+            limit: The most records to return.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The records.
+        """
         check_filter(self, filter)
         found = await self._require(collection)
 
@@ -705,7 +820,7 @@ class QdrantStore:
 
         records: list[VectorRecord] = []
         offset: Any = None
-        query = self._filter(filter, ids)
+        query = self._filter(filter, found.prefix, ids)
         vectors: Any = [""] if include_vectors and found.mode == "sparse" else include_vectors
 
         while limit is None or len(records) < limit:
@@ -717,7 +832,7 @@ class QdrantStore:
                 ),
                 collection=collection,
             )
-            records.extend(self._record(p, include_vectors) for p in points)
+            records.extend(self._record(p, include_vectors, found) for p in points)
 
             if offset is None:
                 break
@@ -725,11 +840,21 @@ class QdrantStore:
         return sorted(records, key=lambda r: r.id)
 
     async def delete(self, collection: str, ids: Sequence[str] | None = None, *, filter: Filter | None = None) -> None:
+        """Delete records by id or by filter. When both are given, only listed ids that pass the filter are deleted.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids to delete.
+            filter: Delete what passes this filter.
+
+        Raises:
+            ValueError: Neither ``ids`` nor ``filter`` was given.
+        """
         if ids is None and filter is None:
             raise ValueError("delete() needs ids or a filter; to remove everything, drop the collection.")
 
         check_filter(self, filter)
-        await self._require(collection)
+        found = await self._require(collection)
         m = self._models
 
         if filter is None:
@@ -741,14 +866,23 @@ class QdrantStore:
             if ids is not None and not ids:
                 return
 
-            selector = m.FilterSelector(filter=self._filter(filter, ids))
+            selector = m.FilterSelector(filter=self._filter(filter, found.prefix, ids))
 
         await self._call("delete", lambda: self.client.delete(collection, points_selector=selector, wait=True), collection=collection)
 
     async def count(self, collection: str, *, filter: Filter | None = None) -> int:
+        """Count records.
+
+        Args:
+            collection: The collection's name.
+            filter: Count only what passes this filter.
+
+        Returns:
+            The number of records.
+        """
         check_filter(self, filter)
-        await self._require(collection)
-        query = self._filter(filter)
+        found = await self._require(collection)
+        query = self._filter(filter, found.prefix)
         result = await self._call("count", lambda: self.client.count(collection, count_filter=query, exact=True), collection=collection)
 
         return int(result.count)
@@ -781,6 +915,7 @@ class QdrantStore:
         return self._sync_client
 
     async def close(self) -> None:
+        """Release connections and files. Safe to call twice."""
         for client, closing in ((self.client, True), (self._sync_client, False)):
             if client is None:
                 continue

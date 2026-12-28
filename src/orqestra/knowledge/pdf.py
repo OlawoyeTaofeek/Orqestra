@@ -5,13 +5,13 @@
     load_pdf("paper.pdf")                                   # one document per page
     load_pdf("locked.pdf", password="...")                  # an encrypted PDF
     load_pdf("scan.pdf", ocr="rapidocr")                    # a scanned PDF, or text inside images (orqestra[ocr])
-    load_pdf("book.pdf", pages=range(1, 11))                # pages 1 to 10 only
+    load_pdf("book.pdf", pages=range(10))                   # the first 10 pages
     load_pdf("https://arxiv.org/pdf/1710.03740v3")          # a web address
     for page in iter_pdf("huge.pdf"): ...                   # one page at a time
 
 ``load("paper.pdf")`` and ``kb.add("paper.pdf")`` use ``load_pdf`` with its defaults.
 
-**Metadata** on every page: ``page`` (from 1, as a reader counts), ``page_label`` (the number printed on the page,
+**Metadata** on every page: ``page`` (from 0, as Python counts), ``page_label`` (the number printed on the page,
 such as ``"iv"``), ``total_pages``, ``source`` (the path, the web address, or the name given for bytes),
 ``loaded_from`` (``"file"``, ``"web"`` or ``"bytes"``), and, when the PDF has bookmarks, ``section`` (the section in progress at the top of
 the page) and ``section_starts`` (the sections that begin on it, joined by ``" | "``); then what the PDF says about itself when it says it: ``title``, ``author``, ``subject``, ``keywords``,
@@ -334,10 +334,10 @@ def _chosen(pages: Iterable[int] | None, total: int, source: str) -> list[int]:
     if pages is None:
         return list(range(1, total + 1))
     chosen = sorted(set(pages))
-    wrong = [p for p in chosen if not 1 <= p <= total]
+    wrong = [p for p in chosen if not 0 <= p < total]
     if wrong:
-        raise ValueError(f"{source} has pages 1 to {total}; pages {wrong} do not exist (pages count from 1).")
-    return chosen
+        raise ValueError(f"{source} has pages 0 to {total - 1}; pages {wrong} do not exist (pages count from 0).")
+    return [p + 1 for p in chosen]  # the reader counts from 1 inside
 
 
 class _Reader:
@@ -402,7 +402,7 @@ class _Reader:
             yield finish(self._raw(number))
 
     def document(self, page: _Page) -> Document:
-        metadata: dict[str, Any] = {**self.common, "page": page.number, "page_label": _pdf_label(self.reader, page.number - 1)}
+        metadata: dict[str, Any] = {**self.common, "page": page.number - 1, "page_label": _pdf_label(self.reader, page.number - 1)}
         running, starting = self.sections[page.number - 1]
         if running:
             metadata["section"] = running
@@ -524,7 +524,7 @@ def load_pdf(
         password: For an encrypted PDF.
         mode: ``"page"``, one document per page (pages without text are left out); or ``"single"``, the whole PDF as
             one document, pages joined by ``pages_delimiter`` (no ``page`` or ``section`` in its metadata).
-        pages: Only these pages, counted from 1 (``range(1, 11)`` for the first ten).
+        pages: Only these pages, counted from 0 (``range(10)`` for the first ten).
         extraction: ``"plain"``, text in reading order; or ``"layout"``, which keeps the page's columns and spacing
             (pypdf's layout mode; better for tables, worse for flowing text).
         clean: Fix ligatures, invisible characters and words split across lines (see the module docstring).

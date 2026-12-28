@@ -160,9 +160,44 @@ def handoff(
     history: Literal["full", "none"] = "full",
     input_type: Any = None,
 ) -> Handoff:
-    """Describe a handoff to ``agent`` (see ``Handoff``).
+    """Let an agent pass the conversation to ``agent``, with options.
 
-    >>> triage = oq.Agent(model, handoffs=[billing, oq.handoff(refunds, input_type=RefundCase, history="none")])
+    Listing an agent in ``handoffs=[...]`` is enough for most teams. Use ``handoff`` to change how the
+    handover looks to the model, what the target sees, or to make the model hand over a checked object.
+
+    Args:
+        agent: The agent that takes over.
+        tool_name: The tool the model calls to hand over (default ``transfer_to_<agent name>``).
+        description: When to hand over, for the model (default: the target's ``description``).
+        history: ``"full"`` (default): the target sees the whole conversation. ``"none"``: only the payload.
+        input_type: What the model must pass when it hands over (a Pydantic model), checked before the
+            handover happens. Default: the target's ``input_type``.
+
+    Returns:
+        A ``Handoff``, for ``handoffs=[...]``.
+
+    Example:
+        ```python
+        from pydantic import BaseModel
+
+        import orqestra as oq
+
+
+        class RefundCase(BaseModel):
+            order_id: str
+            reason: str
+
+
+        refunds = oq.Agent(name="refunds", description="Refund requests.", instructions="Handle the refund case you are given.")
+        desk = oq.Agent(
+            "openai:gpt-4o-mini",
+            name="front_desk",
+            instructions="Hand refund requests to the refunds agent.",
+            handoffs=[oq.handoff(refunds, input_type=RefundCase, history="none")],
+        )
+        result = desk.run("My order ORD-7 arrived broken, I want my money back.")
+        print(result.path)   # ('front_desk', 'refunds')
+        ```
     """
     return Handoff(agent, tool_name or "", description, history, input_type)
 
@@ -339,7 +374,29 @@ class SyncAgentStream(Generic[OutputT]):
 
 
 class Agent(Generic[OutputT, DepsT]):
-    """A model with instructions, tools and limits. Reusable, and safe to share between concurrent runs.
+    """A model with instructions, tools and limits, that works until it has an answer.
+
+    An agent calls its model, runs the tools the model asks for, gives the results back, and repeats until the
+    model answers or a limit stops it. Describe an agent once and run it as often as you like: it holds no
+    state between runs, so one agent can serve many customers at the same time.
+
+    What a run gets without extra code:
+
+    - **Limits that hold**: rounds, cost (reserved before each call), repeated tool calls, and time.
+    - **Safe tools**: arguments checked against the function's types, approvals before risky calls, and a
+      side-effecting tool (a payment) that never runs twice.
+    - **Typed answers**: with ``output_type``, ``result.output`` is a checked object, and a wrong answer is
+      shown to the model so it can fix it.
+    - **Conversations**: ``session=...`` continues a stored conversation; ``history`` decides how much of it
+      the model sees.
+    - **Teams**: ``handoffs`` pass the conversation to a specialist; ``agent.as_tool()`` asks one and keeps
+      control.
+    - **Durable runs**: with a ``checkpointer``, a run that needs a person's approval pauses, and
+      ``resume`` continues it later, in any process.
+    - **Events**: every model call, tool call, approval and handoff, for live views and traces.
+
+    Run it with ``run`` (or ``await agent.arun(...)``), ``stream`` to show progress as it happens, ``batch`` for
+    many inputs, and ``resume`` for a saved run. Each returns an ``AgentResult``.
 
     Args:
         model: ``"provider:model"``, a list of them (tried in order when one fails), or an ``LLM`` you configured.
@@ -380,6 +437,62 @@ class Agent(Generic[OutputT, DepsT]):
             ``agent.resume(run_id)`` continues it after a crash; and a tool needing approval pauses the run
             (``result.paused``) until ``agent.resume(run_id, approvals={...})``. Pair it with a durable
             ``idempotency`` store so a side-effecting tool never runs twice across a crash.
+
+    Raises:
+        ConfigurationError: An option is invalid or two options conflict (raised here, before any run).
+
+    Example:
+        ```python
+        import orqestra as oq
+
+
+        @oq.tool
+        def find_order(order_id: str) -> dict:
+            \"\"\"Look up an order: the item, what the customer paid, and where it is.\"\"\"
+            return {"item": "blender", "paid_ngn": 25000, "status": "in transit"}
+
+
+        agent = oq.Agent(
+            "openai:gpt-4o-mini",
+            name="support",
+            instructions="You help customers of a Lagos shop. Use the tools for facts. Be brief.",
+            tools=[find_order],
+            max_cost_usd=0.05,
+        )
+
+        result = agent.run("Where is ORD-1001?")
+        print(result.output)     # the answer
+        print(result.cost_usd)   # every model call of the run
+        print(result)            # one line per step: each model call, tool call and result
+        ```
+
+        A typed answer:
+
+        ```python
+        from pydantic import BaseModel
+
+
+        class Ticket(BaseModel):
+            topic: str
+            urgent: bool
+
+
+        triage = oq.Agent("openai:gpt-4o-mini", output_type=Ticket)
+        ticket = triage.run("My blender arrived broken and I need it for a party tonight!").output
+        print(ticket.topic, ticket.urgent)
+        ```
+
+        A conversation that continues, even after a restart:
+
+        ```python
+        assistant = oq.Agent(
+            "openai:gpt-4o-mini",
+            session_store=oq.stores.SQLiteSessionStore("chats.db"),
+            history=oq.History(max_turns=20),
+        )
+        assistant.run("My name is Amaka and I sell shoes.", session="whatsapp:+234800000000")
+        print(assistant.run("What do I sell?", session="whatsapp:+234800000000").output)
+        ```
     """
 
     def __init__(
@@ -500,7 +613,7 @@ class Agent(Generic[OutputT, DepsT]):
         _inherit_llm: LLM | None = None,
         **model_settings: Any,
     ) -> AgentResult[OutputT]:
-        """Run the agent until it answers.
+        """Run the agent until it answers (the async form of ``run``).
 
         Args:
             input: Text, a list of messages (to continue a conversation without a session), or an ``input_type``
@@ -517,6 +630,27 @@ class Agent(Generic[OutputT, DepsT]):
             HandoffError: The agents handed the conversation around too often.
             GuardrailViolationError: An input or output guardrail blocked.
             ProviderError, ToolOutcomeUnknownError, ...: As for ``LLM`` and ``ToolLoop``.
+
+        Returns:
+            The ``AgentResult``: ``output``, ``text``, ``messages``, ``steps``, ``usage``, ``cost_usd``,
+            ``citations``, ``path`` and ``stop_reason``.
+
+        Example:
+            ```python
+            import asyncio
+
+            import orqestra as oq
+
+
+            async def main() -> None:
+                agent = oq.Agent("openai:gpt-4o-mini", instructions="Answer in one sentence.")
+                results = await asyncio.gather(agent.arun("Say hello in Igbo."), agent.arun("Say hello in Hausa."))
+                for result in results:
+                    print(result.output)
+
+
+            asyncio.run(main())
+            ```
         """
         stream = self._stream(input, session, deps, context, run_id, timeout, model_settings, _inherit_llm, streaming=False)
 
@@ -544,6 +678,38 @@ class Agent(Generic[OutputT, DepsT]):
             RunNotFoundError: The checkpointer has no such run.
             RunStateError: The run already completed or failed, or belongs to another agent.
             ApprovalNotFoundError: A pending approval has no decision, or a decision names no pending approval.
+            ConfigurationError: The agent has no ``checkpointer``.
+
+        Returns:
+            The ``AgentResult`` of the whole run, the part before the pause included.
+
+        Example:
+            ```python
+            import orqestra as oq
+
+
+            @oq.tool(side_effects=True, needs_approval=True)
+            def pay(name: str, amount_ngn: int) -> str:
+                \"\"\"Send money to someone.\"\"\"
+                return f"paid {name} NGN {amount_ngn}"
+
+
+            agent = oq.Agent(
+                "openai:gpt-4o-mini",
+                tools=[pay],
+                checkpointer=oq.stores.SQLiteCheckpointer("runs.db"),
+                idempotency=oq.stores.SQLiteIdempotencyStore("runs.db"),
+            )
+
+            result = agent.run("Pay Ada NGN 5,000.", run_id="pay-ada")
+            if result.paused:
+                waiting = result.pending_approvals[0]
+                print(waiting.tool_name, waiting.arguments)   # pay {'name': 'Ada', 'amount_ngn': 5000}
+
+                # Hours or days later, in any process that opens the same database:
+                done = agent.resume("pay-ada", approvals={waiting.approval_id: True})
+                print(done.output)
+            ```
         """
         if self.checkpointer is None:
             raise ConfigurationError(f"Agent '{self.name}' has no checkpointer, so it has no saved runs to resume.")
@@ -591,18 +757,35 @@ class Agent(Generic[OutputT, DepsT]):
         timeout: float | None = None,
         **model_settings: Any,
     ) -> AgentResult[OutputT]:
-        """Synchronous ``aresume``."""
+        """Continue a saved run (the synchronous form of ``aresume``, which has the details and an example)."""
         return run_sync(self.aresume(run_id, approvals, deps=deps, timeout=timeout, **model_settings))
 
     async def aruns(self, *, status: RunStatus | None = None, limit: int = 100) -> list[RunInfo]:
-        """This agent's saved runs, newest first (``status="paused"``: waiting for a person)."""
+        """This agent's saved runs, newest first.
+
+        Args:
+            status: Only runs in this state: ``"paused"`` (waiting for a person), ``"running"`` (cut short by a
+                crash, so ``resume`` can finish them), ``"completed"`` or ``"failed"``.
+            limit: The most runs returned.
+
+        Returns:
+            A ``RunInfo`` for each run: its id, status, the approvals it waits for, and when it was saved. An
+            agent without a ``checkpointer`` has none.
+        """
         if self.checkpointer is None:
             return []
 
         return [run for run in await list_runs(self.checkpointer, status=status, limit=limit) if run.agent == self.name]
 
     def runs(self, *, status: RunStatus | None = None, limit: int = 100) -> list[RunInfo]:
-        """Synchronous ``aruns``."""
+        """This agent's saved runs, newest first (the synchronous form of ``aruns``).
+
+        Example:
+            ```python
+            for run in agent.runs(status="paused"):
+                print(run.run_id, run.updated_at)
+            ```
+        """
         return run_sync(self.aruns(status=status, limit=limit))
 
     def run(
@@ -616,7 +799,40 @@ class Agent(Generic[OutputT, DepsT]):
         timeout: float | None = None,
         **model_settings: Any,
     ) -> AgentResult[OutputT]:
-        """Synchronous ``arun``. Works in scripts, web handlers and Jupyter."""
+        """Run the agent until it answers (the synchronous form of ``arun``).
+
+        Works in scripts, web handlers and Jupyter notebooks. The arguments, return value and errors are those
+        of ``arun``.
+
+        Example:
+            ```python
+            from dataclasses import dataclass
+
+            import orqestra as oq
+
+
+            @dataclass
+            class Customer:
+                name: str
+                phone: str
+
+
+            @oq.tool
+            def my_orders(ctx: oq.ToolContext[Customer]) -> list[str]:
+                \"\"\"The signed-in customer's recent orders.\"\"\"
+                return ["ORD-1001: blender, in transit"] if ctx.deps.phone else []
+
+
+            agent = oq.Agent(
+                "openai:gpt-4o-mini",
+                instructions=lambda ctx: f"You are helping {ctx.deps.name}. Be brief.",
+                tools=[my_orders],
+                deps_type=Customer,
+            )
+            result = agent.run("What did I order?", deps=Customer("Amaka", "+234800000000"), temperature=0)
+            print(result.output)
+            ```
+        """
         return run_sync(self.arun(input, session=session, deps=deps, context=context, run_id=run_id, timeout=timeout, **model_settings))
 
     async def ainvoke(
@@ -630,7 +846,7 @@ class Agent(Generic[OutputT, DepsT]):
         timeout: float | None = None,
         **model_settings: Any,
     ) -> AgentResult[OutputT]:
-        """Same as ``arun``."""
+        """Run the agent until it answers. The same as ``arun``, under the name chains use."""
         return await self.arun(input, session=session, deps=deps, context=context, run_id=run_id, timeout=timeout, **model_settings)
 
     def invoke(
@@ -644,7 +860,7 @@ class Agent(Generic[OutputT, DepsT]):
         timeout: float | None = None,
         **model_settings: Any,
     ) -> AgentResult[OutputT]:
-        """Same as ``run``."""
+        """Run the agent until it answers. The same as ``run``, under the name chains use."""
         return self.run(input, session=session, deps=deps, context=context, run_id=run_id, timeout=timeout, **model_settings)
 
     def __call__(
@@ -672,7 +888,20 @@ class Agent(Generic[OutputT, DepsT]):
         timeout: float | None = None,
         **model_settings: Any,
     ) -> AgentStream[OutputT]:
-        """``arun`` as a stream: text as it is written, each tool call as it finishes, each handoff."""
+        """Run the agent and see its progress as it happens (the async form of ``stream``).
+
+        The stream gives ``TextDelta`` pieces as the model writes, each tool call as it finishes, and each
+        handoff. After the loop, ``stream.result`` is the ``AgentResult``. It takes the arguments of ``arun``.
+
+        Example:
+            ```python
+            stream = agent.astream("Where is ORD-1001?")
+            async for item in stream:
+                if isinstance(item, oq.TextDelta):
+                    print(item.text, end="", flush=True)
+            print(stream.result.cost_usd)
+            ```
+        """
         return self._stream(input, session, deps, context, run_id, timeout, model_settings, None, streaming=True)
 
     def stream(
@@ -686,7 +915,17 @@ class Agent(Generic[OutputT, DepsT]):
         timeout: float | None = None,
         **model_settings: Any,
     ) -> SyncAgentStream[OutputT]:
-        """Synchronous ``astream``."""
+        """Run the agent and see its progress as it happens (the synchronous form of ``astream``).
+
+        Example:
+            ```python
+            stream = agent.stream("Where is ORD-1001?")
+            for item in stream:
+                if isinstance(item, oq.TextDelta):
+                    print(item.text, end="", flush=True)
+            print(stream.result.cost_usd)
+            ```
+        """
         return SyncAgentStream(self.astream(input, session=session, deps=deps, context=context, run_id=run_id, timeout=timeout, **model_settings))
 
     async def abatch(
@@ -697,10 +936,17 @@ class Agent(Generic[OutputT, DepsT]):
         return_exceptions: bool = True,
         **options: Any,
     ) -> list[AgentResult[OutputT] | BaseException]:
-        """Run many inputs, each its own run, ``max_concurrency`` at a time. Results come back in input order.
+        """Run many inputs, each its own run, ``max_concurrency`` at a time (the async form of ``batch``).
 
-        With ``return_exceptions`` (default) a failed input gives its exception in its place; otherwise the first
-        failure is raised.
+        Args:
+            inputs: One input per run.
+            max_concurrency: The most runs at the same time (default 5).
+            return_exceptions: ``True`` (default): a failed input gives its exception in its place, and the
+                others still run. ``False``: the first failure is raised.
+            **options: The options of ``arun`` (``deps``, ``timeout``, model settings...), for every run.
+
+        Returns:
+            The results, in the order of ``inputs``.
         """
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be at least 1.")
@@ -720,7 +966,15 @@ class Agent(Generic[OutputT, DepsT]):
         return list(results)
 
     def batch(self, inputs: Sequence[Any], **options: Any) -> list[AgentResult[OutputT] | BaseException]:
-        """Synchronous ``abatch``."""
+        """Run many inputs, each its own run (the synchronous form of ``abatch``).
+
+        Example:
+            ```python
+            results = agent.batch(["Where is ORD-1?", "Where is ORD-2?"], max_concurrency=5)
+            for result in results:
+                print(result if isinstance(result, Exception) else result.output)
+            ```
+        """
         return run_sync(self.abatch(inputs, **options))
 
     def _stream(
@@ -759,6 +1013,24 @@ class Agent(Generic[OutputT, DepsT]):
             name: The tool's name (default: the agent's name).
             description: When to call it (default: the agent's ``description``).
             timeout: Seconds the agent may take for one call.
+
+        Returns:
+            A ``Tool`` to put in another agent's ``tools``.
+
+        Example:
+            ```python
+            translator = oq.Agent(
+                name="yoruba_translator",
+                description="Translates English into Yoruba.",
+                instructions="Translate. Reply with the translation only.",
+            )
+            writer = oq.Agent(
+                "openai:gpt-4o-mini",
+                instructions="Write shop notices in English and Yoruba.",
+                tools=[translator.as_tool()],
+            )
+            print(writer.run("A notice: we close early on Friday.").output)
+            ```
         """
         return cast("Tool", _AgentTool(self, name, description, timeout))
 

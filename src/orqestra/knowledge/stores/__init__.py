@@ -81,7 +81,23 @@ def __getattr__(name: str) -> Any:
 
 
 def register_store(name: str, factory: Callable[..., VectorStore], *, replace: bool = False) -> None:
-    """Make ``create_store(name, ...)`` build a store with ``factory(**options)``."""
+    """Register a vector store under a name, so ``create_store(name)`` and ``KnowledgeBase(store=name)`` can build it.
+
+    Args:
+        name: The name, case-insensitive.
+        factory: Called with the options given to ``create_store``; returns a ``VectorStore``.
+        replace: Allow replacing a store that already has this name.
+
+    Raises:
+        ValueError: The name is taken and ``replace`` is False.
+
+    Example:
+        ```python
+        from orqestra.knowledge.stores import MemoryStore, register_store
+
+        register_store("scratch", MemoryStore)
+        ```
+    """
     key = name.strip().lower()
 
     with _lock:
@@ -96,7 +112,11 @@ def _plugins() -> dict[str, metadata.EntryPoint]:
 
 
 def store_names() -> list[str]:
-    """Every store ``create_store`` can build: built in, registered, and installed plugins."""
+    """The names ``create_store`` accepts: built-in, registered and installed plugin stores.
+
+    Returns:
+        The names, sorted.
+    """
     with _lock:
         names = set(_BUILT_IN) | set(_registered)
 
@@ -104,11 +124,25 @@ def store_names() -> list[str]:
 
 
 def create_store(name: str, **options: Any) -> VectorStore:
-    """A vector store by name: ``create_store("sqlite", path="kb.db")``, ``create_store("qdrant", url=...)``.
+    """Build a vector store by name, which is useful when the choice comes from configuration.
+
+    Args:
+        name: ``"memory"``, ``"sqlite"``, ``"faiss"``, ``"qdrant"``, ``"chroma"``, or a registered or plugin name.
+        **options: Passed to the store's constructor.
+
+    Returns:
+        The store.
 
     Raises:
-        ConfigurationError: No store has that name (the message lists the ones that exist).
-        ProviderNotInstalledError: The store's library is not installed (the message names the install line).
+        ConfigurationError: No store has that name. The message lists the ones that exist.
+        ProviderNotInstalledError: The store's library is not installed. The message gives the install command.
+
+    Example:
+        ```python
+        from orqestra.knowledge.stores import create_store
+
+        store = create_store("sqlite", path="kb.db")
+        ```
     """
     key = name.strip().lower()
 

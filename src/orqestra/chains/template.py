@@ -73,16 +73,43 @@ def _compile(text: str, where: str) -> tuple[str | _Var, ...]:
 
 @dataclass(frozen=True)
 class Placeholder:
-    """A slot for a list of messages (a conversation so far, worked examples), filled at run time."""
+    """A slot in a template for a list of messages, filled when the template is formatted.
+
+    Use it for a conversation so far or for worked examples. Make one with ``placeholder(...)``.
+
+    Attributes:
+        name: The key the messages are passed under.
+        optional: When True, the template may be formatted without it and the slot is left out.
+    """
 
     name: str
     optional: bool = False
 
 
 def placeholder(name: str, *, optional: bool = False) -> Placeholder:
-    """A slot in a template for a list of messages, such as the conversation so far.
+    """Make a slot in a template for a list of messages, such as the conversation so far.
 
-    ``template(system="...", messages=[placeholder("history", optional=True), ("user", "{question}")])``
+    Args:
+        name: The key you will pass the messages under. It must be a Python identifier.
+        optional: Allow the template to be formatted without it.
+
+    Returns:
+        A ``Placeholder`` to put in the ``messages`` of ``template(...)``.
+
+    Raises:
+        TemplateError: ``name`` is not a Python identifier.
+
+    Example:
+        ```python
+        from orqestra.chains import placeholder, template
+
+        chat = template(
+            system="You are a helpful shop assistant.",
+            messages=[placeholder("history", optional=True)],
+            user="{question}",
+        )
+        chat.variables                      # ('question',)
+        ```
     """
     if not name.isidentifier():
         raise TemplateError(f"A placeholder name must be a Python identifier, not {name!r}.")
@@ -98,10 +125,28 @@ class _Part:
 
 @dataclass(frozen=True)
 class Template:
-    """Messages with ``{placeholders}``. Make one with ``template(...)``.
+    """A reusable list of messages with ``{placeholders}``. Make one with ``template(...)``.
 
     Use it on its own (``prompt.format(question=...)``) or as the first step of a chain
-    (``prompt >> llm >> parse()``), where its input is a dict of values.
+    (``prompt >> llm >> parse()``), where the chain's input is a dict of values. When the template needs
+    exactly one value, you may pass that value on its own.
+
+    A template is immutable: ``partial`` and ``named`` return copies.
+
+    Attributes:
+        items: The message parts and placeholder slots, in order.
+        name: Shown in errors and trace events.
+        fixed: Values already set with ``partial``.
+
+    Example:
+        ```python
+        from orqestra.chains import template
+
+        prompt = template(system="Reply in {language}.", user="{question}")
+        prompt.variables                    # ('language', 'question')
+        yoruba = prompt.partial(language="Yoruba")
+        yoruba.format(question="Hello")     # [SystemMessage, HumanMessage]
+        ```
     """
 
     items: tuple[_Part | Placeholder, ...]
@@ -110,8 +155,10 @@ class Template:
 
     @property
     def variables(self) -> tuple[str, ...]:
-        """The values the template still needs, in order of first use. Fixed ones (from ``partial``) and optional
-        placeholder slots are not listed."""
+        """The names of the values the template still needs, in order of first use.
+
+        Values fixed by ``partial`` and optional placeholder slots are not listed.
+        """
         seen: dict[str, None] = {}
 
         for item in self.items:
@@ -124,11 +171,30 @@ class Template:
         return tuple(seen)
 
     def partial(self, **values: Any) -> Template:
-        """A copy with some values fixed now (``prompt.partial(language="Yoruba")``); the rest come at run time."""
+        """Fix some values now and leave the rest for later.
+
+        Args:
+            **values: The values to fix.
+
+        Returns:
+            A new ``Template``. This one is not changed.
+
+        Example:
+            ```python
+            support = prompt.partial(language="Hausa")
+            ```
+        """
         return Template(self.items, self.name, {**self.fixed, **values})
 
     def named(self, name: str) -> Template:
-        """A copy with a name, used in errors and in trace events."""
+        """Return a copy of the template with a name, used in errors and trace events.
+
+        Args:
+            name: The new name.
+
+        Returns:
+            A new ``Template``.
+        """
         return Template(self.items, name, self.fixed)
 
     def _values(self, values: Mapping[str, Any]) -> dict[str, Any]:
@@ -145,12 +211,28 @@ class Template:
         return merged
 
     def format(self, values: Mapping[str, Any] | None = None, /, **more: Any) -> list[BaseMessage]:
-        """The messages, with every placeholder filled. Values are inserted with ``str()``; lists of messages fill
-        ``placeholder(...)`` slots.
+        """Fill every placeholder and return the messages.
+
+        Values are inserted with ``str()`` and are never read as templates, so braces in a document or in user
+        input stay as ordinary text.
+
+        Args:
+            values: The values by name. A placeholder slot takes a message or a list of messages.
+            **more: More values, as keyword arguments. These override ``values``.
+
+        Returns:
+            The filled messages, ready to send to a model.
 
         Raises:
-            TemplateError: A value is missing (before any model call), or a placeholder slot got something that is
-                not a list of messages.
+            TemplateError: A value is missing, or a placeholder slot got something that is not a list of messages.
+                This happens before any model call.
+
+        Example:
+            ```python
+            from orqestra.chains import template
+
+            messages = template("Translate to {language}: {text}").format(language="Igbo", text="Good morning")
+            ```
         """
         merged = self._values({**(values or {}), **more})
         messages: list[BaseMessage] = []
@@ -166,7 +248,25 @@ class Template:
         return messages
 
     def text(self, values: Mapping[str, Any] | None = None, /, **more: Any) -> str:
-        """The filled template as one string (the messages' text joined by blank lines), for completion-style use."""
+        """Fill the template and return it as one string, the messages' text joined by blank lines.
+
+        Args:
+            values: The values by name.
+            **more: More values, as keyword arguments.
+
+        Returns:
+            The filled text, without role information.
+
+        Raises:
+            TemplateError: A value is missing.
+
+        Example:
+            ```python
+            from orqestra.chains import template
+
+            template("Hello {name}").text(name="Ada")     # 'Hello Ada'
+            ```
+        """
         return "\n\n".join(m.text for m in self.format(values, **more))
 
     def _slot(self, slot: Placeholder, value: Any) -> list[BaseMessage]:
@@ -212,19 +312,39 @@ def template(
     messages: Iterable[tuple[str, str] | Placeholder | BaseMessage] = (),
     name: str = "template",
 ) -> Template:
-    """A prompt template.
+    """Create a prompt template.
+
+    The messages are built in this order: ``system``, then ``messages``, then the user message (``text`` or
+    ``user``).
 
     Args:
-        text: One user message (``template("Summarise:\\n{text}")``).
-        system: A system message, first.
-        user: A user message, after ``messages``.
-        messages: More messages in order: ``("user" | "assistant" | "system", "text with {placeholders}")``,
-            ``placeholder("history")`` slots, or ready messages (their text is used as it is, not as a template).
+        text: The user message, for a one-message template. Do not give both ``text`` and ``user``.
+        system: A system message.
+        user: A user message, placed last.
+        messages: Further messages in order. Each is a ``(role, text)`` pair with role ``"system"``, ``"user"``
+            (or ``"human"``) or ``"assistant"`` (or ``"ai"``), a ``placeholder(...)`` slot, or a ready message
+            whose text is used as it is, not as a template.
         name: Shown in errors and trace events.
 
+    Returns:
+        A ``Template``.
+
     Raises:
-        TemplateError: A brace that is not a placeholder (use ``{{`` and ``}}`` for literal braces), an unknown role,
-            or nothing to send.
+        TemplateError: A brace that is not a placeholder (write ``{{`` and ``}}`` for literal braces), an unknown
+            role, both ``text`` and ``user``, or no message at all.
+
+    Example:
+        ```python
+        from orqestra.chains import template
+
+        summary = template("Summarise:\\n{text}")
+
+        grounded = template(
+            system="Answer from the context only. Cite passages as [1], [2].",
+            user="Context:\\n{context}\\n\\nQuestion: {question}",
+        )
+        grounded.variables                  # ('context', 'question')
+        ```
     """
     if text is not None and user is not None:
         raise TemplateError("Give the user message once: as the first argument or as user=, not both.")

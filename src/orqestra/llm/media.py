@@ -289,27 +289,100 @@ class Transcriber(_MediaModel[TranscriptionResponse]):
 
 # ------------------------------------------------------------- entry points
 def embed(model: str, **options: Any) -> Embedder:
-    """An embedder for ``"provider:model"``. ``options`` (``dimensions=``) apply to every call."""
+    """An embedding model: text in, vectors of numbers out.
+
+    Embeddings power search by meaning. A knowledge base (``orqestra.knowledge``) calls an embedder for you;
+    use one directly for your own similarity search or clustering. Embeddings work through OpenAI, Mistral,
+    Together, Fireworks, Qwen, Ollama and Hugging Face. Calls made this way are not yet counted in budgets or
+    traces; a knowledge base's are.
+
+    Args:
+        model: ``"provider:model"``, such as ``"openai:text-embedding-3-small"`` or
+            ``"ollama:nomic-embed-text"``.
+        **options: Options for every call, such as ``dimensions=256``.
+
+    Returns:
+        An ``Embedder``. ``invoke(texts)`` (or ``await ainvoke(texts)``) returns an ``EmbeddingResponse``
+        with ``embeddings`` (one vector per text, in order) and ``usage``.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        embedder = oq.embed("openai:text-embedding-3-small", dimensions=256)
+        response = embedder.invoke(["first text", "second text"])
+        print(len(response.embeddings), len(response.embeddings[0]))   # 2 256
+        ```
+    """
     return Embedder(model, **options)
 
 
 def image(model: str, **options: Any) -> ImageGenerator:
-    """An image generator for ``"provider:model"``."""
+    """An image generation model, through Hugging Face for now (``pip install "orqestra[huggingface]"``).
+
+    Args:
+        model: ``"huggingface:<model>"``, such as ``"huggingface:black-forest-labs/FLUX.1-dev"``.
+        **options: Options for every call (size, steps...), as the model accepts them.
+
+    Returns:
+        An ``ImageGenerator``. ``invoke(prompt)`` returns an ``ImageResponse``; ``save(path)`` writes it.
+
+    Example:
+        ```python
+        picture = oq.image("huggingface:black-forest-labs/FLUX.1-dev").invoke("a market in Lagos at dusk")
+        picture.save("market.png")
+        ```
+    """
     return ImageGenerator(model, **options)
 
 
 def video(model: str, **options: Any) -> VideoGenerator:
-    """A video generator for ``"provider:model"``."""
+    """A video generation model, through Hugging Face for now (``pip install "orqestra[huggingface]"``).
+
+    Args:
+        model: ``"huggingface:<model>"``.
+        **options: Options for every call, as the model accepts them.
+
+    Returns:
+        A ``VideoGenerator``. ``invoke(prompt)`` returns a ``VideoResponse``.
+    """
     return VideoGenerator(model, **options)
 
 
 def speak(model: str, **options: Any) -> Speaker:
-    """A text-to-speech voice for ``"provider:model"``."""
+    """A text-to-speech model, through Hugging Face for now (``pip install "orqestra[huggingface]"``).
+
+    Args:
+        model: ``"huggingface:<model>"``, such as ``"huggingface:hexgrad/Kokoro-82M"``.
+        **options: Options for every call (voice, speed...), as the model accepts them.
+
+    Returns:
+        A ``Speaker``. ``invoke(text)`` returns a ``SpeechResponse`` with the audio; ``save(path)`` writes it.
+
+    Example:
+        ```python
+        oq.speak("huggingface:hexgrad/Kokoro-82M").invoke("Good morning").save("good-morning.wav")
+        ```
+    """
     return Speaker(model, **options)
 
 
 def transcribe(model: str, **options: Any) -> Transcriber:
-    """A speech-to-text model for ``"provider:model"``."""
+    """A speech-to-text model, through Hugging Face for now (``pip install "orqestra[huggingface]"``).
+
+    Args:
+        model: ``"huggingface:<model>"``, such as ``"huggingface:openai/whisper-large-v3"``.
+        **options: Options for every call, as the model accepts them.
+
+    Returns:
+        A ``Transcriber``. ``invoke(audio)`` takes the audio's bytes or a file path, and returns a
+        ``TranscriptionResponse`` with ``text`` (and ``language`` when the model reports it).
+
+    Example:
+        ```python
+        text = oq.transcribe("huggingface:openai/whisper-large-v3").invoke("meeting.mp3").text
+        ```
+    """
     return Transcriber(model, **options)
 
 

@@ -578,21 +578,78 @@ def _join_inputs(items: Sequence[ContentInput | None]) -> ContentInput:
 
 
 def user(*content: ContentInput, name: str | None = None, **kwargs: Any) -> HumanMessage:
-    """Build a user message: ``user("hi")`` or ``user("describe", ImagePart.from_url(u))``."""
+    """Build a message from the user (the person talking to the model).
+
+    Args:
+        *content: Text and parts, in order: strings, ``ImagePart``, ``AudioPart``, ``DocumentPart``...
+        name: An optional name for the speaker, for providers that use one.
+        **kwargs: Other ``HumanMessage`` fields.
+
+    Returns:
+        A ``HumanMessage``.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        question = oq.user("What is the total on this receipt?", oq.ImagePart.from_url("https://example.com/receipt.jpg"))
+        answer = oq.LLM("openai:gpt-4o-mini").chat([question])
+        ```
+    """
     return HumanMessage(_join_inputs(content), name=name, **kwargs)
 
 
 def assistant(*content: ContentInput, name: str | None = None, **kwargs: Any) -> AIMessage:
-    """Build an assistant message.
+    """Build a message from the model, for a conversation you write or replay.
 
-    ``assistant("Sure!")`` or, for a tool-calling turn,
-    ``assistant(tool_calls=[ToolCall(name="lookup", arguments={...})])``.
+    Use it to give the model an earlier answer, or an example of the answer you want (few-shot prompting).
+    ``ChatResponse.as_message()`` gives the same kind of message for a real reply.
+
+    Args:
+        *content: The reply's text and parts.
+        name: An optional name for the speaker.
+        **kwargs: Other ``AIMessage`` fields, such as ``tool_calls=[ToolCall(name="lookup", arguments={...})]``
+            for a turn in which the model called tools.
+
+    Returns:
+        An ``AIMessage``.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        answer = oq.LLM("openai:gpt-4o-mini").chat([
+            oq.system("You are a shop assistant in Lagos. Answer in one sentence."),
+            oq.user("Do you sell rice?"),
+            oq.assistant("Yes, we sell 50 kg bags of rice."),
+            oq.user("How much is one bag?"),
+        ])
+        ```
     """
     return AIMessage(_join_inputs(content), name=name, **kwargs)
 
 
 def system(*content: ContentInput, name: str | None = None, **kwargs: Any) -> SystemMessage:
-    """Build a system message: ``system("You are a helpful assistant.")``."""
+    """Build a system message: the instructions the model follows for the whole conversation.
+
+    Put it first. ``chat(..., system="...")`` is a shortcut that adds one for a single call.
+
+    Args:
+        *content: The instructions.
+        name: An optional name.
+        **kwargs: Other ``SystemMessage`` fields.
+
+    Returns:
+        A ``SystemMessage``.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        messages = [oq.system("You answer in Hausa, in one sentence."), oq.user("What is the capital of Nigeria?")]
+        print(oq.LLM("openai:gpt-4o-mini").chat(messages).text)
+        ```
+    """
     return SystemMessage(_join_inputs(content), name=name, **kwargs)
 
 

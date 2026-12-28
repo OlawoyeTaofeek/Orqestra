@@ -1008,7 +1008,13 @@ class Attempt(OrqestraModel):
 
 
 class ChatResponse(OrqestraModel):
-    """What a model call returns, independent of provider. Alias: ``LLMResponse``.
+    """What a model call returns, the same for every provider. Alias: ``LLMResponse``.
+
+    ``LLM.chat`` and ``LLM.achat`` return one, and so does ``stream.response`` once a stream is read. Besides
+    the attributes below, the most-used values are properties: ``text`` (the reply), ``parsed`` (the typed
+    object, with ``response_format``), ``tool_calls``, ``cost_usd``, ``reasoning`` and ``refusal``. For what
+    happened on the way: ``served_by``, ``route``, ``route_reason``, ``retries``, ``fallback_used`` and
+    ``is_truncated`` (the answer hit ``max_tokens``).
 
     Attributes:
         id: The provider's response id, when it gives one.
@@ -1025,11 +1031,29 @@ class ChatResponse(OrqestraModel):
         parsed: The structured-output object when ``response_format`` was a
             Pydantic class and parsing succeeded.
         provider_data: Anything provider-specific worth keeping.
+        created_at: When the response was received (UTC).
 
     Example:
-        >>> res = llm.chat("Hi")
-        >>> res.text, res.usage.total_tokens, res.cost_usd
-        >>> history.append(res.as_message())
+        ```python
+        import orqestra as oq
+
+        llm = oq.LLM("openai:gpt-4o-mini")
+        answer = llm.chat("In one sentence, what is an API?", max_tokens=60)
+
+        print(answer.text)                             # the reply
+        print(answer.provider, answer.model)           # who answered
+        print(answer.usage.total_tokens, answer.cost_usd)
+        print(answer.latency_ms, answer.is_truncated)  # how long it took; did it hit max_tokens?
+        ```
+
+        Continue the conversation with the reply:
+
+        ```python
+        history = [oq.user("Name a Nigerian dish.")]
+        reply = llm.chat(history)
+        history += [reply.as_message(), oq.user("How is it cooked?")]
+        print(llm.chat(history).text)
+        ```
     """
 
     id: str | None = None

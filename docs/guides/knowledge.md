@@ -79,7 +79,7 @@ Each page becomes a document. Its metadata:
 
 | Key | What it is |
 |---|---|
-| `page` | the page number, from 1 (as a reader counts, and as citations show) |
+| `page` | the page number, from 0 (citations and prompts show it from 1) |
 | `page_label` | the number printed on the page (`"iv"` in a preface) |
 | `total_pages` | pages in the PDF |
 | `section` | the section in progress at the top of the page, from the PDF's bookmarks |
@@ -113,7 +113,7 @@ from orqestra.knowledge import iter_pdf, load_pdf
 
 load_pdf("report.pdf", password="...")             # an encrypted PDF (a wrong or missing password says which)
 load_pdf("report.pdf", mode="single")              # the whole PDF as one document, pages joined by "\n\f"
-load_pdf("report.pdf", pages=range(1, 11))         # pages 1 to 10 only (from 1)
+load_pdf("report.pdf", pages=range(10))             # the first 10 pages (from 0)
 load_pdf("report.pdf", extraction="layout")        # keep columns and spacing (tables), at some cost to flowing text
 load_pdf("scan.pdf", ocr="rapidocr")               # text inside images, and scanned PDFs: pip install "orqestra[ocr]"
 load_pdf("scan.pdf", ocr=my_ocr)                   # your own OCR: a function from PNG bytes to text
@@ -172,7 +172,7 @@ for hit in hits:
     hit.scores          # {"dense": 0.81, "keyword": 4.2, "fused": 0.032}
     hit.text            # the chunk's text
     hit.source          # "policies/refunds.md"
-    hit.chunk.page      # 3, for PDFs
+    hit.chunk.page      # 2 for the third page of a PDF
     hit.chunk.section   # "Refunds > Damaged items", when split by heading
     hit.metadata        # your labels
     hit.citation()      # a Citation: title, url, the text and its character positions
@@ -305,8 +305,8 @@ QdrantStore()                                                 # local mode in me
 - **Qdrant's own client.** The store's methods are Orqestra's interface: `async`, and the same on every store.
   For anything Qdrant-specific, `store.sync_client` is the official synchronous `QdrantClient`, connected to the same
   server with the same key (`store.sync_client.get_collection(name).points_count`, `.scroll(...)`), and `store.client`
-  the asynchronous one. Read through them freely; write through the store, which keeps your id in `_oq_id` and the text
-  in `_oq_text`. In local mode only `store.client` exists.
+  the asynchronous one. Read through them freely; write through the store, which stores the text in `page_content` and your
+  metadata, with your id as `_oq_id`, under `metadata`. In local mode only `store.client` exists.
 
 ### Chroma
 

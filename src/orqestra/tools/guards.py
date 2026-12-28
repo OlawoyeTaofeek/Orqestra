@@ -177,8 +177,16 @@ def _matches(request: GuardRequest, names: Collection[str], tags: Collection[str
 class AllowTools:
     """Only the named tools (or tools carrying one of the tags) may run; everything else is denied.
 
-    >>> AllowTools(["search", "get_weather"])
-    >>> AllowTools(tags=["read"])
+    Guards are permission rules, given to an agent or tool loop with ``guards=[...]``. They run before every
+    tool call; a denied call is not run, and the model is told why so it can do something else.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        agent = oq.Agent("openai:gpt-4o-mini", tools=[find_order, refund], guards=[oq.AllowTools(["find_order"])])
+        oq.AllowTools(tags=["read"])   # only tools declared with tags=["read"]
+        ```
     """
 
     name = "allow_tools"
@@ -198,10 +206,15 @@ class AllowTools:
 
 
 class DenyTools:
-    """The named tools (and tools carrying one of the tags) may not run.
+    """The named tools (and tools carrying one of the tags) may not run. Every other tool may.
 
-    >>> DenyTools(["delete_user"])
-    >>> DenyTools(tags=["admin"])
+    Example:
+        ```python
+        import orqestra as oq
+
+        agent = oq.Agent("openai:gpt-4o-mini", tools=[find_order, refund], guards=[oq.DenyTools(["refund"])])
+        oq.DenyTools(tags=["admin"])
+        ```
     """
 
     name = "deny_tools"
@@ -222,7 +235,15 @@ class DenyTools:
 
 
 class ReadOnly:
-    """Deny every tool that declares ``side_effects=True``. For previews, dry runs and untrusted sessions."""
+    """Deny every tool that declares ``side_effects=True``. For previews, dry runs and untrusted sessions.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        preview = oq.Agent("openai:gpt-4o-mini", tools=[find_order, refund], guards=[oq.ReadOnly()])
+        ```
+    """
 
     name = "read_only"
 
@@ -248,6 +269,17 @@ class CallLimit:
         action: ``"deny"`` (default) or ``"ask"`` once the limit is passed.
 
     Without a run (``context=None``) calls are counted under one shared bucket.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        guards = [
+            oq.CallLimit(max_calls=10),                          # all tools together
+            oq.CallLimit(max_calls=1, tool="refund", action="ask"),   # a second refund needs a person
+        ]
+        agent = oq.Agent("openai:gpt-4o-mini", tools=[find_order, refund], guards=guards)
+        ```
     """
 
     name = "call_limit"
@@ -305,10 +337,19 @@ class CallLimit:
 
 
 class ArgumentGuard:
-    """Act on a tool's arguments: ``when(arguments)`` is true -> ``action``.
+    """Deny a tool call, or ask a person, depending on its arguments.
 
-    >>> ArgumentGuard("refund", when=lambda a: a["amount"] > 100, action="ask", reason="Large refund")
-    >>> ArgumentGuard("send_sms", when=lambda a: not a["to"].startswith("+234"), reason="Nigeria only")
+    When ``when(arguments)`` is true, ``action`` applies to the call; otherwise it passes.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        guards = [
+            oq.ArgumentGuard("refund", when=lambda a: a["amount_ngn"] > 50000, action="ask", reason="Large refund"),
+            oq.ArgumentGuard("send_sms", when=lambda a: not a["to"].startswith("+234"), reason="Nigeria only"),
+        ]
+        ```
 
     Args:
         tool: The tool this applies to (other tools pass).

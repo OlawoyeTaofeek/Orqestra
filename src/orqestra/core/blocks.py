@@ -497,11 +497,25 @@ class TextPart(_PartBase):
 
 
 class ImagePart(_BinaryPart):
-    """Image content.
+    """An image in a message, for models that can see.
 
-    The source may be a remote URL, a base64 payload (``data:`` URLs are
-    unpacked automatically) or a provider file id. ``detail`` is a resolution
-    hint honoured by providers that have one (OpenAI) and ignored elsewhere.
+    Build one with ``from_url``, ``from_file``, ``from_bytes``, ``from_base64`` or ``from_file_id`` (a file
+    already uploaded to the provider). ``data:`` URLs are unpacked automatically. Sending an image to a model
+    that cannot read images is refused before anything is sent, so nothing is billed.
+
+    Attributes:
+        detail: ``"auto"`` (default), ``"low"`` or ``"high"``: a resolution hint for providers that have one
+            (OpenAI); others ignore it.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        photo = oq.ImagePart.from_url("https://example.com/receipt.jpg")
+        # or: oq.ImagePart.from_file("receipt.jpg")
+
+        answer = oq.LLM("openai:gpt-4o-mini").chat([oq.user("What is the total on this receipt?", photo)])
+        ```
     """
 
     type: Literal["image"] = "image"
@@ -540,7 +554,23 @@ class ImagePart(_BinaryPart):
 
 
 class AudioPart(_BinaryPart):
-    """Audio content for speech-capable models (input or generated output)."""
+    """Audio in a message, for models that can hear or speak.
+
+    Build one with ``from_file``, ``from_bytes`` or ``from_url``. The same part carries audio a model
+    generates, with its ``transcript`` when the provider gives one.
+
+    Attributes:
+        format: ``"wav"``, ``"mp3"``... Taken from ``media_type`` when left out.
+        transcript: The text of the audio, when known.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        voice_note = oq.AudioPart.from_file("question.wav")
+        answer = oq.LLM("gemini:gemini-3.5-flash-lite").chat([oq.user("Answer this question:", voice_note)])
+        ```
+    """
 
     type: Literal["audio"] = "audio"
     source_type: BinarySourceType = "base64"
@@ -600,10 +630,24 @@ class VideoPart(_BinaryPart):
 
 
 class DocumentPart(_BinaryPart):
-    """Document content such as PDF, plain text or other supported files.
+    """A document in a message (a PDF, or plain text), for models that read files.
 
-    ``source_type="text"`` carries the document body directly in ``data``
-    (useful for providers with native document / citation support).
+    Build one with ``from_file``, ``from_bytes``, ``from_url``, ``from_text`` or ``from_file_id``. The model
+    reads the whole document with the question. To search many documents and send only the passages that
+    matter, use a knowledge base (``orqestra.knowledge``) instead.
+
+    Attributes:
+        filename: The file's name, shown to the model.
+        title: A title, for providers that cite documents.
+        enable_citations: Ask the provider to cite passages of the document, where it can (Anthropic).
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        contract = oq.DocumentPart.from_file("contract.pdf")
+        answer = oq.LLM("gemini:gemini-3.5-flash-lite").chat([oq.user("When does this contract end?", contract)])
+        ```
     """
 
     type: Literal["document"] = "document"

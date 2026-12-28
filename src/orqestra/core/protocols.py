@@ -140,11 +140,45 @@ GuardrailStage = Literal["input", "output", "tool_input", "tool_output"]
 
 
 class GuardrailResult(OrqestraModel):
-    """A guardrail's verdict.
+    """A guardrail's verdict on a piece of text.
 
-    ``allow`` lets the content through; ``warn`` lets it through but records it;
-    ``redact`` replaces it with ``content`` (the cleaned text); ``block`` stops
-    the run with ``reason``.
+    A guardrail is any object with a ``name`` and an async ``check(content, *, stage)`` method that returns one
+    of these. Give guardrails to an agent with ``input_guardrails=`` (checked before the model sees the text)
+    or ``output_guardrails=`` (checked before the answer is returned or stored).
+
+    Build one with ``GuardrailResult.ok()``, ``.redact(cleaned_text, reason)`` or ``.block(reason)``, or
+    ``GuardrailResult(action="warn", reason=...)``.
+
+    Attributes:
+        action: ``"allow"`` lets the content through; ``"warn"`` lets it through and records the reason;
+            ``"redact"`` replaces it with ``content``; ``"block"`` stops the run with
+            ``GuardrailViolationError``.
+        reason: Why, for logs, traces and the error message.
+        content: The cleaned text, for ``"redact"``.
+        details: Anything else worth recording.
+
+    Example:
+        ```python
+        import re
+
+        import orqestra as oq
+
+
+        class HideBvn:
+            \"\"\"Hides an 11-digit BVN before the text leaves your computer.\"\"\"
+
+            name = "hide_bvn"
+
+            async def check(self, content, *, stage):
+                hidden = re.sub(r"\\b\\d{11}\\b", "[BVN]", content)
+                if hidden != content:
+                    return oq.GuardrailResult.redact(hidden, "BVN hidden")
+                return oq.GuardrailResult.ok()
+
+
+        agent = oq.Agent("openai:gpt-4o-mini", input_guardrails=[HideBvn()])
+        agent.run("My BVN is 22123456789. Why was my transfer refused?")   # the model sees "[BVN]"
+        ```
     """
 
     action: Literal["allow", "warn", "redact", "block"] = "allow"
@@ -171,10 +205,35 @@ class GuardrailResult(OrqestraModel):
 
 
 class ApprovalDecision(OrqestraModel):
-    """A human's answer to an approval request.
+    """A person's answer to an approval request.
 
-    ``modified`` approves with changed arguments (``arguments``): the tool runs
-    with those instead of what the model proposed.
+    An approval handler (``approvals=`` on an agent or tool loop) returns one for each tool call that needs
+    approval. For a paused durable run, pass them to ``agent.resume(run_id, approvals={...})``, where ``True``
+    and ``False`` are shortcuts for approved and rejected.
+
+    Attributes:
+        decision: ``"approved"``; ``"rejected"`` (the call does not run, and the model reads ``reason``); or
+            ``"modified"``: approved with changed ``arguments``, which are checked against the tool's schema
+            again before it runs.
+        decided_by: Who decided, for the record.
+        reason: Why, shown to the model when the call is rejected.
+        arguments: The changed arguments, for ``"modified"``.
+        decided_at: When the decision was made.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+
+        class Manager:
+            \"\"\"Asks a person. Here it lowers large refunds; in real life, ask on Slack, WhatsApp or a web page.\"\"\"
+
+            async def request(self, approval):
+                if approval.arguments.get("amount_ngn", 0) > 20000:
+                    changed = {**approval.arguments, "amount_ngn": 20000}
+                    return oq.ApprovalDecision(decision="modified", arguments=changed, decided_by="Amaka")
+                return oq.ApprovalDecision(decision="approved", decided_by="Amaka")
+        ```
     """
 
     decision: Literal["approved", "rejected", "modified"]
@@ -332,13 +391,40 @@ DepsT_co = TypeVar("DepsT_co", covariant=True, default=Any)
 
 @runtime_checkable
 class ToolContext(Protocol[DepsT_co]):
-    """What a running tool may know about its call. The runtime supplies it.
+    """What a running tool may know about its call.
 
-    ``ToolContext[ShopDeps]`` types ``ctx.deps`` for an agent made with ``deps_type=ShopDeps``.
+    Add a parameter typed ``ctx: oq.ToolContext`` to a tool and Orqestra fills it in. The model never sees it,
+    so it is the place for what the model must not choose: the signed-in customer, a database handle, the
+    tenant. ``ToolContext[ShopDeps]`` types ``ctx.deps`` for an agent made with ``deps_type=ShopDeps``.
 
-    Tools that cause side effects (payments, SMS, database writes) should pass
-    ``idempotency_key`` to the external system: it is the same on every retry
-    and after a crash-resume, so the effect happens once.
+    Tools that cause side effects (payments, SMS, database writes) should pass ``idempotency_key`` to the
+    external system: it is the same on every retry and after a crash-resume, so the effect happens once.
+
+    Attributes:
+        run_id: The run this call belongs to.
+        call_id: The id of this tool call.
+        idempotency_key: The same for every attempt of this call, across retries and resumes.
+        attempt: 1 for the first execution, 2 for the first retry, and so on.
+        deps: The run's ``deps`` (your application's objects), or ``None``.
+
+    Example:
+        ```python
+        from dataclasses import dataclass
+
+        import orqestra as oq
+
+
+        @dataclass
+        class Shop:
+            customer_id: str
+
+
+        @oq.tool(side_effects=True)
+        def send_receipt(order_id: str, ctx: oq.ToolContext[Shop]) -> str:
+            \"\"\"Text the customer a receipt for an order.\"\"\"
+            # sms.send(to=ctx.deps.customer_id, ..., idempotency_key=ctx.idempotency_key)
+            return f"receipt for {order_id} sent to {ctx.deps.customer_id} (key {ctx.idempotency_key[:8]}...)"
+        ```
     """
 
     @property

@@ -83,14 +83,26 @@ _HASH = RESERVED["hash"]
 
 @dataclass(frozen=True, slots=True)
 class AddResult:
-    """What an ``add`` did.
+    """What one ``add`` call did.
+
+    Returned by ``KnowledgeBase.add``, ``add_text`` and their async forms. Read it to confirm that an import
+    indexed what you expected.
 
     Attributes:
-        documents: Documents indexed (new or changed).
+        documents: Documents indexed because they were new or had changed.
         chunks: Chunks embedded and stored.
-        unchanged: Documents already indexed as they are (nothing was embedded for them).
-        skipped: Sources that could not be read, as ``"source: reason"``.
-        cost_usd: What embedding cost; ``None`` when unknown or free.
+        unchanged: Documents already indexed exactly as given, so nothing was embedded for them.
+        skipped: Sources that could not be read or had no text, as ``"source: reason"``.
+        cost_usd: What embedding cost, or None when unknown or free.
+        usage: The token usage of the embedding calls, or None when there was none.
+
+    Example:
+        ```python
+        result = kb.add("docs/")
+        print(result.documents, result.chunks, result.unchanged)
+        for problem in result.skipped:
+            print("not indexed:", problem)
+        ```
     """
 
     documents: int = 0
@@ -127,22 +139,47 @@ def _mmr(query: Sequence[float], candidates: list[Match], k: int, balance: float
 
 
 class KnowledgeBase:
-    """Documents you can search, by meaning and by words.
+    """Documents you can search by meaning and by words.
+
+    A knowledge base does the whole retrieval pipeline: it reads your files, splits them into chunks, embeds
+    each chunk, stores them in a vector store, and searches them. ``as_tool`` hands the search to an agent.
+
+    Adding is idempotent: a document with the same ``id`` (or ``source``) is skipped when unchanged and
+    replaced when changed, so you can re-run an import as often as you like. See the module documentation for
+    search modes, tenants and costs.
+
+    Every method that does I/O has an async form (``aadd``, ``asearch``) and a synchronous one (``add``,
+    ``search``).
 
     Args:
         name: The collection's name: 3 to 63 letters, digits, ``_`` or ``-``.
-        embedder: A model name (``"openai:text-embedding-3-small"``) or an ``Embedder``.
-        store: A ``VectorStore``, a store name (``"memory"``, ``"sqlite"``, ``"faiss"``, ``"qdrant"``, ``"chroma"``
-            or a plugin's), or ``None`` for a SQLite file at ``.orqestra/knowledge.db``.
-        split: How documents are cut into chunks (default ``split.recursive(1000, 150)``).
+        embedder: A model name such as ``"openai:text-embedding-3-small"``, or an ``Embedder``.
+        store: A ``VectorStore``, a store name (``"memory"``, ``"sqlite"``, ``"faiss"``, ``"qdrant"``,
+            ``"chroma"`` or a plugin's), or None for a SQLite file at ``.orqestra/knowledge.db``.
+        split: How documents are cut into chunks. Defaults to ``split.recursive(1000, 150)``.
         metric: ``"cosine"`` (default), ``"dot"`` or ``"euclidean"``. Fixed when the collection is created.
-        keyword_index: Where keyword ranking comes from for a store that has none (see the module docs).
-        tenant_key: The run-context attribute (and metadata key) that separates tenants. ``None`` turns it off.
+        keyword_index: Where keyword ranking comes from for a store that cannot rank words itself.
+        tenant_key: The run-context attribute, also the metadata key, that separates tenants. None turns
+            tenant separation off.
         require_tenant: Refuse to add or search without a tenant.
         batch_size: Chunks embedded and written together.
-        indexes: Metadata fields you filter on, and their kind (``{"lang": "keyword", "year": "integer"}``), for
-            stores that filter only on indexed fields (Qdrant Cloud). The document id, chunk number and tenant field
-            are indexed without asking. Other stores ignore it.
+        indexes: Metadata fields you filter on and their kind (``{"lang": "keyword", "year": "integer"}``), for
+            stores that only filter on indexed fields, such as Qdrant Cloud. Other stores ignore it.
+
+    Raises:
+        ValueError: The collection name or an index kind is not allowed.
+        KnowledgeError: ``keyword_index`` cannot rank words.
+
+    Example:
+        ```python
+        from orqestra.knowledge import KnowledgeBase
+
+        kb = KnowledgeBase("shop-docs", embedder="openai:text-embedding-3-small")
+        kb.add_text("Returns are accepted within 14 days with a receipt.", source="returns")
+
+        for hit in kb.search("How long do I have to return something?", k=1):
+            print(hit.source, hit.text)
+        ```
     """
 
     def __init__(
@@ -159,6 +196,10 @@ class KnowledgeBase:
         batch_size: int = 128,
         indexes: Mapping[str, IndexKind] | None = None,
     ) -> None:
+        """Set up a knowledge base. Nothing is created in the store until the first ``add``.
+
+        See the class documentation for the arguments.
+        """
         self.name = check_collection_name(name)
         self.embedder: Embedder = as_embedder(embedder)
         self.store: VectorStore = create_store(store) if isinstance(store, str) else store if store is not None else SQLiteStore()
@@ -199,7 +240,7 @@ class KnowledgeBase:
 
     @property
     def keyword_ready(self) -> bool:
-        """Keyword and hybrid search are available."""
+        """True when keyword and hybrid search are available, from the store or from a keyword index."""
         return self.store.capabilities.keyword or self._keywords is not None
 
     def _keyword_store(self) -> VectorStore:
@@ -297,7 +338,17 @@ class KnowledgeBase:
         self._keywords_checked = True
 
     async def arebuild_keyword_index(self) -> int:
-        """Fill the keyword index from the store's chunks (no embedding calls). Returns the number of chunks copied."""
+        """Fill the separate keyword index from the chunks already in the store.
+
+        Use it once after adding a ``keyword_index`` to a knowledge base that already holds documents. The stored
+        text is copied, so nothing is embedded again and nothing is charged.
+
+        Returns:
+            The number of chunks copied.
+
+        Raises:
+            KnowledgeError: The store ranks keywords itself, so there is no separate index to rebuild.
+        """
         if self._keywords is None:
             raise KnowledgeError(f"'{self.name}' has no separate keyword index to rebuild (its store ranks keywords itself).", knowledge=self.name)
 
@@ -317,7 +368,11 @@ class KnowledgeBase:
         return len(records)
 
     def rebuild_keyword_index(self) -> int:
-        """Synchronous twin of ``arebuild_keyword_index``."""
+        """Synchronous ``arebuild_keyword_index``.
+
+        Returns:
+            The number of chunks copied.
+        """
         return run_sync(self.arebuild_keyword_index())
 
     # -------------------------------------------------------------- adding
@@ -350,14 +405,28 @@ class KnowledgeBase:
         return documents, skipped
 
     async def aadd(self, *sources: Source, metadata: Mapping[str, Any] | None = None, tenant: str | None = None) -> AddResult:
-        """Add documents: ``Document`` objects (or lists of them), file and folder paths, or ``https://`` addresses.
+        """Add documents: ``Document`` objects (or lists of them), file and folder paths, or web addresses.
 
-        ``metadata`` is added to every document. Unreadable files in a folder are skipped and listed in the result.
+        Args:
+            *sources: What to add. A string starting with ``http://`` or ``https://`` is downloaded; any other
+                string or path is read from disk, and a folder is read recursively.
+            metadata: Labels added to every document. A document's own metadata wins over these.
+            tenant: The tenant that owns these documents. Defaults to the run context's.
+
+        Returns:
+            An ``AddResult``. Unreadable files inside a folder are listed in ``skipped``, not raised.
 
         Raises:
             DocumentLoadError: A single file or web address could not be read.
             EmbeddingMismatchError: The collection was built with another embedding model.
-            BudgetExceededError: The run's budget ran out while embedding (what was stored so far stays).
+            BudgetExceededError: The run's budget ran out while embedding. What was stored so far stays.
+            KnowledgeError: A tenant is required and none was given.
+            TypeError: A source is not a document, path or web address.
+
+        Example:
+            ```python
+            result = await kb.aadd("policies/", "faq.pdf", metadata={"lang": "en"})
+            ```
         """
         documents, skipped = await self._collect(sources, metadata)
 
@@ -373,7 +442,28 @@ class KnowledgeBase:
         metadata: Mapping[str, Any] | None = None,
         tenant: str | None = None,
     ) -> AddResult:
-        """Add one text. ``source`` names it in citations; ``id`` (or ``source``) lets you replace it later."""
+        """Add one piece of text.
+
+        Args:
+            text: The text.
+            source: A name for it, shown in citations.
+            id: What identifies it. Adding again with the same ``id`` (or ``source``) replaces it.
+            title: A title for citations.
+            metadata: Labels usable in filters.
+            tenant: The tenant that owns it. Defaults to the run context's.
+
+        Returns:
+            An ``AddResult``.
+
+        Raises:
+            EmbeddingMismatchError: The collection was built with another embedding model.
+            KnowledgeError: A tenant is required and none was given.
+
+        Example:
+            ```python
+            await kb.aadd_text("We open 8am to 6pm, Monday to Saturday.", source="opening-hours")
+            ```
+        """
         return await self._index([Document(text, source=source, id=id, title=title, metadata=metadata or {})], [], self._tenant(tenant))
 
     async def _existing_hashes(self, ids: list[str]) -> dict[str, str]:
@@ -618,16 +708,33 @@ class KnowledgeBase:
         min_score: float | None = None,
         tenant: str | None = None,
     ) -> list[Hit]:
-        """The ``k`` best chunks for ``query``, best first. An empty knowledge base returns ``[]``.
+        """Find the ``k`` chunks that best answer ``query``, best first.
 
         Args:
-            k: How many hits.
-            mode: ``"auto"``, ``"dense"``, ``"keyword"`` or ``"hybrid"`` (see the module docs).
-            filter: A metadata filter (``F("lang") == "yo"`` or ``{"lang": "yo"}``). Combined with the tenant.
-            mmr: Between 0 and 1 to diversify the hits (dense and hybrid); ``None`` for plain ranking.
-            fetch_k: Candidates fetched before fusion or MMR (default ``max(4k, 20)``).
-            min_score: Leave out dense matches scoring below this.
-            tenant: Search this tenant (default: the run context's).
+            query: The question or search words.
+            k: How many hits to return.
+            mode: ``"auto"``, ``"dense"``, ``"keyword"`` or ``"hybrid"``. See the module documentation.
+            filter: A metadata filter, such as ``F("lang") == "yo"`` or ``{"lang": "yo"}``. It is combined with the
+                tenant.
+            mmr: Between 0 (variety) and 1 (relevance) to diversify dense and hybrid hits, or None for plain ranking.
+            fetch_k: Candidates fetched before fusion or MMR. Defaults to ``max(4 * k, 20)`` when either applies.
+            min_score: Drop dense matches scoring below this.
+            tenant: The tenant to search. Defaults to the run context's.
+
+        Returns:
+            A list of ``Hit``. It is empty when nothing has been added yet.
+
+        Raises:
+            ValueError: The query is empty, or ``k``, ``mode`` or ``mmr`` is out of range.
+            EmbeddingMismatchError: The collection was built with another embedding model.
+            KnowledgeError: Keyword search is not available, or a tenant is required and none was given.
+
+        Example:
+            ```python
+            from orqestra.knowledge import F
+
+            hits = await kb.asearch("return shoes", k=3, mode="hybrid", filter=F("lang") == "en")
+            ```
         """
         return (await self._search(query, k=k, mode=mode, filter=filter, mmr=mmr, fetch_k=fetch_k, min_score=min_score, tenant=tenant))[0]
 
@@ -641,8 +748,19 @@ class KnowledgeBase:
                 await self._keywords.delete(self.name, filter=node)
 
     async def adelete(self, *documents: str | Document, tenant: str | None = None) -> None:
-        """Remove documents, by the ``Document`` or the id or source they were added with. A source removes every
-        document read from it (all rows of a CSV, items of a JSON file, pages of a PDF), for this tenant only."""
+        """Remove documents.
+
+        Args:
+            *documents: ``Document`` objects, or the ids or sources they were added with. A source removes every
+                document read from it, such as all rows of a CSV or all pages of a PDF.
+            tenant: The tenant whose documents to remove. Defaults to the run context's. Other tenants' documents
+                are left alone.
+
+        Example:
+            ```python
+            await kb.adelete("faq.pdf")
+            ```
+        """
         if await self.store.get_collection(self.name) is None or not documents:
             return
 
@@ -664,20 +782,29 @@ class KnowledgeBase:
         await self._delete_ids(list(dict.fromkeys(ids)))
 
     async def acount(self, *, filter: FilterLike | None = None, tenant: str | None = None) -> int:
-        """How many chunks are stored (for the tenant, matching ``filter``)."""
+        """Count the stored chunks.
+
+        Args:
+            filter: Count only chunks matching this metadata filter.
+            tenant: Count only this tenant's chunks. Defaults to the run context's.
+
+        Returns:
+            The number of chunks, 0 when the collection does not exist yet.
+        """
         if await self.store.get_collection(self.name) is None:
             return 0
 
         return await self.store.count(self.name, filter=self._scope(self._tenant(tenant), filter))
 
     async def adrop(self) -> None:
-        """Delete the whole collection, every tenant's documents included."""
+        """Delete the whole collection, including every tenant's documents. This cannot be undone."""
         await self.store.drop_collection(self.name)
 
         if self._keywords is not None:
             await self._keywords.drop_collection(self.name)
 
     async def aclose(self) -> None:
+        """Release the store's connections and files. The stored data is kept by persistent stores."""
         await self.store.close()
 
         if self._keywords is not None:
@@ -685,7 +812,16 @@ class KnowledgeBase:
 
     # -------------------------------------------------------------- sync twins
     def add(self, *sources: Source, metadata: Mapping[str, Any] | None = None, tenant: str | None = None) -> AddResult:
-        """Synchronous twin of ``aadd``."""
+        """Synchronous ``aadd``: add documents, paths or web addresses. See ``aadd`` for the arguments and errors.
+
+        Returns:
+            An ``AddResult``.
+
+        Example:
+            ```python
+            kb.add("docs/", metadata={"lang": "en"})
+            ```
+        """
         return run_sync(self.aadd(*sources, metadata=metadata, tenant=tenant))
 
     def add_text(
@@ -698,7 +834,11 @@ class KnowledgeBase:
         metadata: Mapping[str, Any] | None = None,
         tenant: str | None = None,
     ) -> AddResult:
-        """Synchronous twin of ``aadd_text``."""
+        """Synchronous ``aadd_text``: add one piece of text. See ``aadd_text`` for the arguments and errors.
+
+        Returns:
+            An ``AddResult``.
+        """
         return run_sync(self.aadd_text(text, source=source, id=id, title=title, metadata=metadata, tenant=tenant))
 
     def search(
@@ -713,23 +853,27 @@ class KnowledgeBase:
         min_score: float | None = None,
         tenant: str | None = None,
     ) -> list[Hit]:
-        """Synchronous twin of ``asearch``."""
+        """Synchronous ``asearch``: the ``k`` best chunks for ``query``. See ``asearch`` for the arguments and errors.
+
+        Returns:
+            A list of ``Hit``, best first.
+        """
         return run_sync(self.asearch(query, k=k, mode=mode, filter=filter, mmr=mmr, fetch_k=fetch_k, min_score=min_score, tenant=tenant))
 
     def delete(self, *documents: str | Document, tenant: str | None = None) -> None:
-        """Synchronous twin of ``adelete``."""
+        """Synchronous ``adelete``: remove documents by ``Document``, id or source."""
         run_sync(self.adelete(*documents, tenant=tenant))
 
     def count(self, *, filter: FilterLike | None = None, tenant: str | None = None) -> int:
-        """Synchronous twin of ``acount``."""
+        """Synchronous ``acount``: the number of stored chunks."""
         return run_sync(self.acount(filter=filter, tenant=tenant))
 
     def drop(self) -> None:
-        """Synchronous twin of ``adrop``."""
+        """Synchronous ``adrop``: delete the whole collection, every tenant included. This cannot be undone."""
         run_sync(self.adrop())
 
     def close(self) -> None:
-        """Synchronous twin of ``aclose``."""
+        """Synchronous ``aclose``: release the store's connections and files."""
         run_sync(self.aclose())
 
     # -------------------------------------------------------------- retrievers and tools
@@ -743,12 +887,47 @@ class KnowledgeBase:
         fetch_k: int | None = None,
         min_score: float | None = None,
     ) -> Retriever:
-        """Search settings fixed in one object, to reuse or to turn into a tool."""
+        """Fix a set of search settings in one object, to reuse, to put in a chain or to turn into a tool.
+
+        Args:
+            k: How many hits.
+            mode: ``"auto"``, ``"dense"``, ``"keyword"`` or ``"hybrid"``.
+            filter: A metadata filter applied to every search.
+            mmr: Diversity setting, or None.
+            fetch_k: Candidates fetched before fusion or MMR.
+            min_score: Drop dense matches scoring below this.
+
+        Returns:
+            A ``Retriever``.
+
+        Example:
+            ```python
+            retriever = kb.retriever(k=3, mmr=0.5)
+            hits = retriever.search("delivery fees")
+            ```
+        """
         return Retriever(self, k=k, mode=mode, filter=filter, mmr=mmr, fetch_k=fetch_k, min_score=min_score)
 
     def as_tool(self, name: str = "search_knowledge", description: str | None = None, **settings: Any) -> FunctionTool[..., Coroutine[Any, Any, ToolOutput]]:
-        """A tool an agent can call to search this knowledge base. ``settings`` are ``retriever`` options plus
-        ``max_k`` and ``max_chars`` (see ``Retriever.as_tool``)."""
+        """Make a tool that lets an agent search this knowledge base.
+
+        Args:
+            name: The tool's name, as the model sees it.
+            description: What the knowledge base holds, so the model knows when to search.
+            **settings: Any ``retriever`` option, plus ``max_k`` and ``max_chars`` (see ``Retriever.as_tool``).
+
+        Returns:
+            A tool to pass in ``Agent(tools=[...])``.
+
+        Example:
+            ```python
+            import orqestra as oq
+
+            search = kb.as_tool("search_policies", "The shop's refund and delivery policies.", k=3)
+            agent = oq.Agent("openai:gpt-4o-mini", tools=[search])
+            print(agent.invoke("Can I return shoes after ten days?").output)
+            ```
+        """
         tool_options = {key: settings.pop(key) for key in ("max_k", "max_chars") if key in settings}
 
         return self.retriever(**settings).as_tool(name, description, **tool_options)
@@ -756,7 +935,20 @@ class KnowledgeBase:
 
 @dataclass(frozen=True)
 class Retriever:
-    """A knowledge base with search settings fixed: ``retriever.search(question)``, or ``retriever.as_tool(...)``."""
+    """A knowledge base with its search settings fixed.
+
+    Make one with ``KnowledgeBase.retriever(...)``. Use ``search`` or ``asearch`` directly, put it in a chain
+    (``retriever >> fn(format_hits)``), or give it to an agent with ``as_tool``.
+
+    Attributes:
+        knowledge: The knowledge base searched.
+        k: How many hits.
+        mode: The search mode.
+        filter: A metadata filter applied to every search.
+        mmr: Diversity setting, or None.
+        fetch_k: Candidates fetched before fusion or MMR.
+        min_score: Drop dense matches scoring below this.
+    """
 
     knowledge: KnowledgeBase
     k: int = 4
@@ -767,7 +959,16 @@ class Retriever:
     min_score: float | None = None
 
     async def asearch(self, query: str, *, k: int | None = None, tenant: str | None = None) -> list[Hit]:
-        """The best chunks for ``query`` with this retriever's settings (``k`` overrides its own)."""
+        """Find the best chunks for ``query`` with this retriever's settings.
+
+        Args:
+            query: The question or search words.
+            k: Override the number of hits for this call.
+            tenant: The tenant to search. Defaults to the run context's.
+
+        Returns:
+            A list of ``Hit``, best first.
+        """
         hits, _ = await self.knowledge._search(
             query,
             k=k or self.k,
@@ -782,7 +983,16 @@ class Retriever:
         return hits
 
     def search(self, query: str, *, k: int | None = None, tenant: str | None = None) -> list[Hit]:
-        """Synchronous twin of ``asearch``."""
+        """Synchronous ``asearch``.
+
+        Args:
+            query: The question or search words.
+            k: Override the number of hits for this call.
+            tenant: The tenant to search. Defaults to the run context's.
+
+        Returns:
+            A list of ``Hit``, best first.
+        """
         return run_sync(self.asearch(query, k=k, tenant=tenant))
 
     def as_tool(self, name: str = "search_knowledge", description: str | None = None, *, max_k: int = 10, max_chars: int = 2000) -> FunctionTool[..., Coroutine[Any, Any, ToolOutput]]:
@@ -821,7 +1031,7 @@ class Retriever:
                     "source": h.source or None,
                     "title": h.chunk.title,
                     "section": h.chunk.section,
-                    "page": h.chunk.page,
+                    "page": None if h.chunk.page is None else h.chunk.page + 1,  # the model cites it to people
                     "text": h.text if len(h.text) <= max_chars else h.text[:max_chars] + " [...]",
                 }
                 for n, h in enumerate(hits, start=1)

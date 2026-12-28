@@ -442,7 +442,22 @@ def tool(
     idempotency_key: KeyFunction | None = None,
     ends_run: bool = False,
 ) -> Any:
-    """Declare a tool. Use bare (``@tool``) or with options (``@tool(timeout=10)``).
+    """Turn a Python function into a tool a model can call.
+
+    The function's name, type hints and docstring become the tool's name, argument schema and description, so
+    write the docstring for the model: say what the tool does and when to use it. Before the function runs,
+    the model's arguments are checked against the type hints; a bad call goes back to the model as an error it
+    can fix. Sync and async functions both work.
+
+    Use it bare (``@oq.tool``) or with options (``@oq.tool(timeout=10)``). A parameter typed
+    ``ctx: oq.ToolContext`` is filled in by Orqestra and never shown to the model: it carries the run id, the
+    idempotency key and your own objects (``ctx.deps``).
+
+    **Tools that change things.** Mark a tool that acts outside your program (a payment, a refund, an SMS)
+    with ``side_effects=True``. It then runs once per call, even when a run is retried or resumed; a repeat
+    gets the first result back. When it is not certain whether it acted (a timeout after sending), Orqestra
+    asks your ``check`` function instead of guessing, and without one stops with
+    ``ToolOutcomeUnknownError``.
 
     Args:
         name: Tool name (default: the function's name).
@@ -468,9 +483,44 @@ def tool(
             (``lambda a: f"refund:{a['order_id']}"``), so the action happens once across all runs.
         ends_run: A successful call ends the run: its result is the answer, and the model is not asked again.
 
+    Returns:
+        A ``FunctionTool``. It can still be called as the plain function, and ``tool.spec`` shows what the
+        model is sent.
+
     Raises:
         ToolDefinitionError: The function cannot be a tool (see ``orqestra.tools.schema``),
             or an option is invalid. Raised here, when the tool is declared.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+
+        @oq.tool
+        def get_price(item: str) -> int:
+            \"\"\"Today's price of an item at the market, in naira.\"\"\"
+            return {"rice": 85000, "beans": 60000}.get(item.lower(), 0)
+
+
+        agent = oq.Agent("openai:gpt-4o-mini", tools=[get_price])
+        print(agent.run("How much are 2 bags of rice?").output)
+        ```
+
+        Options, an async function, and a payment that happens once:
+
+        ```python
+        @oq.tool(timeout=10, retries=2, max_result_chars=4000, tags=["orders"])
+        async def track_parcel(tracking_id: str) -> dict:
+            \"\"\"Where a parcel is now.\"\"\"
+            return {"tracking_id": tracking_id, "city": "Ibadan"}
+
+
+        @oq.tool(side_effects=True, needs_approval=True)
+        def refund(order_id: str, amount_ngn: int, ctx: oq.ToolContext) -> str:
+            \"\"\"Refund money to the customer.\"\"\"
+            # Send ctx.idempotency_key to the payment provider, so it refuses a repeat too.
+            return f"refunded NGN {amount_ngn} for {order_id}"
+        ```
     """
     options: dict[str, Any] = {
         "name": name,

@@ -154,10 +154,10 @@ def test_sections_come_from_bookmarks() -> None:
     )
     pages = {p.metadata["page"]: p.metadata for p in load_pdf(raw, strip_repeated=False)}
 
-    assert "section" not in pages[1] and "section_starts" not in pages[1]
-    assert "section" not in pages[2] and pages[2]["section_starts"] == "1 Introduction"
-    assert pages[3]["section"] == "1 Introduction" and pages[3]["section_starts"] == "2 Refunds"  # the top is still the intro
-    assert pages[4]["section"] == "2 Refunds" and "section_starts" not in pages[4]
+    assert "section" not in pages[0] and "section_starts" not in pages[0]
+    assert "section" not in pages[1] and pages[1]["section_starts"] == "1 Introduction"
+    assert pages[2]["section"] == "1 Introduction" and pages[2]["section_starts"] == "2 Refunds"  # the top is still the intro
+    assert pages[3]["section"] == "2 Refunds" and "section_starts" not in pages[3]
 
 
 def test_sections_can_be_turned_off_and_reach_chunks() -> None:
@@ -170,16 +170,16 @@ def test_sections_can_be_turned_off_and_reach_chunks() -> None:
     base = KnowledgeBase("sections", embedder=HashingEmbedder(), store=MemoryStore())
     base.add(load_pdf(raw, source="guide.pdf"))
     [hit] = base.search("refund rules", k=1, mode="keyword")
-    assert hit.chunk.section == "Intro" and hit.chunk.page == 2
+    assert hit.chunk.section == "Intro" and hit.chunk.page == 1
 
 
 # ---------------------------------------------------------------------- page subsets and lazy reading
 def test_a_subset_of_pages() -> None:
-    assert [p.metadata["page"] for p in load_pdf(_book(6), pages=[5, 2, 2])] == [2, 5]
-    assert [p.metadata["page"] for p in load_pdf(_book(6), pages=range(1, 4))] == [1, 2, 3]
+    assert [p.metadata["page"] for p in load_pdf(_book(6), pages=[4, 1, 1])] == [1, 4]
+    assert [p.metadata["page"] for p in load_pdf(_book(6), pages=range(3))] == [0, 1, 2]
 
-    with pytest.raises(ValueError, match="pages 1 to 6"):
-        load_pdf(_book(6), pages=[0, 7])
+    with pytest.raises(ValueError, match="pages 0 to 5"):
+        load_pdf(_book(6), pages=[-1, 6])
 
 
 def test_iter_pdf_reads_lazily_and_matches_load_pdf() -> None:
@@ -187,12 +187,12 @@ def test_iter_pdf_reads_lazily_and_matches_load_pdf() -> None:
     pages = iter_pdf(raw)
     assert isinstance(pages, types.GeneratorType)
     first = next(pages)
-    assert first.metadata["page"] == 1 and first.text == "\n".join(_body(1))
+    assert first.metadata["page"] == 0 and first.text == "\n".join(_body(1))
     assert [p.text for p in [first, *pages]] == [p.text for p in load_pdf(raw)]
 
 
 def test_iter_pdf_with_a_subset_and_no_text() -> None:
-    assert [p.metadata["page"] for p in iter_pdf(_book(12), pages=range(9, 13))] == [9, 10, 11, 12]
+    assert [p.metadata["page"] for p in iter_pdf(_book(12), pages=range(8, 12))] == [8, 9, 10, 11]
     with pytest.raises(DocumentLoadError, match="no text layer"):
         list(iter_pdf(_pdf([], [])))
 
@@ -266,9 +266,9 @@ def test_load_pdf_from_a_web_address() -> None:
         return httpx2.Response(200, content=_book(3), headers={"content-type": "application/pdf"})
 
     with offline(handler):
-        pages = load_pdf("https://shop.example/handbook.pdf", pages=[2])
+        pages = load_pdf("https://shop.example/handbook.pdf", pages=[1])
 
-    assert [(p.source, p.metadata["page"], p.title) for p in pages] == [("https://shop.example/handbook.pdf", 2, "handbook.pdf")]
+    assert [(p.source, p.metadata["page"], p.title) for p in pages] == [("https://shop.example/handbook.pdf", 1, "handbook.pdf")]
 
 
 def test_load_uses_the_same_reader(tmp_path: object) -> None:

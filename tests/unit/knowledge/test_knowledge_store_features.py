@@ -419,3 +419,32 @@ async def test_qdrant_sync_client_reaches_the_same_server_and_local_mode_says_wh
 
     with pytest.raises(KnowledgeError, match="await store.client"):
         _ = QdrantStore().sync_client
+
+
+async def test_qdrant_payload_is_page_content_and_nested_metadata() -> None:
+    store = _qdrant()
+    await store.create_collection("layout", dimension=2)
+    await store.upsert("layout", [VectorRecord("a", [1.0, 0.0], "Refunds take 14 days.", {"page": 0, "lang": "en"})])
+
+    [point] = (await store.client.scroll("layout", with_payload=True))[0]
+    assert point.payload == {"page_content": "Refunds take 14 days.", "metadata": {"page": 0, "lang": "en", "_oq_id": "a"}}
+
+    [record] = await store.get("layout", filter=F("page") == 0)
+    assert (record.id, record.text, record.metadata) == ("a", "Refunds take 14 days.", {"page": 0, "lang": "en"})
+    await store.close()
+
+
+async def test_qdrant_still_reads_the_flat_layout_of_earlier_collections() -> None:
+    from qdrant_client import models
+
+    store = _qdrant()
+    await store.client.create_collection("older", vectors_config=models.VectorParams(size=2, distance=models.Distance.COSINE))
+    await store.client.update_collection("older", metadata={"oq_keyword": "none"})  # a mode and no layout
+    await store.upsert("older", [VectorRecord("a", [1.0, 0.0], "old text", {"page": 3})])
+
+    [point] = (await store.client.scroll("older", with_payload=True))[0]
+    assert point.payload["_oq_text"] == "old text" and point.payload["page"] == 3
+
+    [match] = await store.search("older", [1.0, 0.0], k=1, filter=F("page") == 3)
+    assert (match.record.text, match.record.metadata) == ("old text", {"page": 3})
+    await store.close()

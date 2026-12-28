@@ -446,12 +446,41 @@ class RoutingFilter(_Section):
 
 
 class RoutingSettings(_Section):
-    """Choosing the first model to try.
+    """Choosing the first model to try (``oq.Routing``).
 
-    ``strategy``: ``priority`` keeps the declared order; ``cost`` tries the cheapest
-    estimated model first. ``max_cost_per_request`` (USD) skips models whose estimated
-    cost for the request is higher. ``prefer`` lists the model ids that are candidates
-    for the first attempt (in that order); every other model is used only as a fallback.
+    Routing applies when a client has several models and a call does not name one. For each request, it
+    drops the models that cannot handle it (no image input, no tools, too small an output limit), then
+    orders the rest. The first one is tried; the others are the fallbacks, in order.
+
+    Attributes:
+        strategy: ``"priority"`` (default) keeps your order. ``"cost"`` tries the model with the cheapest
+            estimate for this request first.
+        max_cost_per_request: Dollars. Models whose estimate for the request is higher are skipped. The
+            estimate counts the prompt and the most the model may write: the call's ``max_tokens``, else the
+            model's output limit. Set ``max_tokens`` to keep estimates close to real costs.
+        prefer: Model ids allowed to go first, in this order. Every other model is used only as a fallback.
+        filter: ``RoutingFilter(capabilities="off")`` turns off the check of what each model can do.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        llm = oq.LLM(
+            models=["openai:gpt-4o-mini", "gemini:gemini-3.5-flash-lite"],
+            routing=oq.Routing(strategy="cost", max_cost_per_request=0.01),
+        )
+        answer = llm.chat("Hello!")
+        print(answer.provider, answer.route_reason)   # which model went first, and why
+        ```
+
+        The same in ``llm.yml``:
+
+        ```yaml
+        llm:
+          routing:
+            strategy: cost
+            max_cost_per_request: 0.01
+        ```
     """
 
     strategy: Literal["priority", "cost"] = "priority"
@@ -477,13 +506,41 @@ class RoutingSettings(_Section):
 
 
 class RetrySettings(_Section):
-    """How failed attempts are retried on the *same* model.
+    """How failed attempts are retried on the *same* model (``oq.Retry``).
 
-    ``max_attempts`` counts all tries (3 means one call plus two retries).
-    ``backoff`` is ``exponential`` (delay x ``backoff_factor`` each time), ``linear``
-    (delay x attempt) or ``fixed``. ``jitter`` may be ``true`` (±20%), ``false`` or a
-    fraction between 0 and 1. ``retry_on`` is a list of error kinds, or ``auto`` to
-    retry exactly the errors that declare themselves retryable.
+    Retry is for failures that can pass: a timeout, a busy or overloaded server, a rate limit, a dropped
+    connection. Failures that will not pass on this model (a wrong key, a model that does not exist) are not
+    retried; ``Fallback`` moves them to the next model instead. A stream is retried only until its first
+    content arrives.
+
+    Attributes:
+        max_attempts: All tries, the first included: 3 (default) means one call and up to two retries.
+        backoff: How the wait grows: ``"exponential"`` (default; times ``backoff_factor`` each retry),
+            ``"linear"`` (``initial_delay`` times the retry number) or ``"fixed"``.
+        backoff_factor: The growth for ``"exponential"`` (default 2).
+        initial_delay: Seconds before the first retry (default 0.5).
+        max_delay: The longest wait, in seconds (default 20).
+        jitter: Spreads each wait by up to this fraction, so many clients do not retry at the same moment
+            (default 0.2, that is plus or minus 20%). ``True`` is 0.2 and ``False`` is 0.
+        respect_retry_after: Wait at least as long as the provider's ``Retry-After`` asks (default ``True``).
+        max_retry_after: The longest ``Retry-After`` obeyed, in seconds (default 60).
+        retry_on: ``"auto"`` (default) retries the errors that say they can pass. Or a list of error kinds:
+            ``"rate_limit"``, ``"timeout"``, ``"server_error"``, ``"connection_error"``, ``"auth_error"``,
+            ``"context_length"``, ``"quota"``, ``"content_policy"``, ``"capability"``, ``"stream_error"``,
+            ``"invalid_response"``.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        llm = oq.LLM("openai:gpt-4o-mini", retry=oq.Retry(max_attempts=5, initial_delay=1, max_delay=30))
+        ```
+
+        Only rate limits and timeouts, never anything else:
+
+        ```python
+        retry = oq.Retry(retry_on=["rate_limit", "timeout"])
+        ```
     """
 
     max_attempts: int = Field(default=3, ge=1, le=20)
@@ -552,13 +609,32 @@ class RetrySettings(_Section):
 
 
 class FallbackSettings(_Section):
-    """What to try after a model has used up its retries.
+    """What to try after a model has used up its retries (``oq.Fallback``).
 
-    ``order``: ``cost`` (next cheapest), ``priority`` (declared order) or an explicit
-    list of model ids. ``on`` is a list of error kinds that allow moving to the next
-    model, or ``auto`` to follow each error's own ``fallback_eligible`` flag.
-    ``max_models`` caps how many different models one request may try;
-    ``cooldown`` is how many seconds a model that exhausted its retries is skipped.
+    When a model fails for good, the request moves to the next model, so one provider's outage does not stop
+    your application. Fallback applies only when a client has several models and the call does not name
+    one. When every model fails, ``FallbackExhaustedError`` lists each failure.
+
+    Attributes:
+        enabled: ``False`` turns fallback off: the first model's failure is raised.
+        order: ``"priority"`` (default; your order), ``"cost"`` (the next cheapest), or a list of model ids.
+        on: ``"auto"`` (default) moves on for the errors that say another model may succeed (a wrong key,
+            an unknown model, a refusal, retries used up). Or a list of error kinds, as in ``Retry.retry_on``.
+        max_models: The most different models one request may try.
+        cooldown: Seconds a model that used up its retries is skipped by later requests (default 0, never).
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        llm = oq.LLM(
+            models=["openai:gpt-4o-mini", "gemini:gemini-3.5-flash-lite", "ollama:llama3.2"],
+            fallback=oq.Fallback(max_models=2, cooldown=60),
+        )
+        answer = llm.chat("Hello!")
+        for attempt in answer.attempts:   # every model tried, and what happened
+            print(attempt.provider, attempt.status, attempt.error_type)
+        ```
     """
 
     enabled: bool = True
@@ -796,15 +872,25 @@ class ToolkitSettings(_Section):
 
 
 class Settings(_Section):
-    """All Orqestra configuration. Immutable; build with ``load_settings()`` or directly.
+    """All Orqestra configuration: models, providers, routing, retry, fallback and budget limits.
+
+    Settings come from ``llm.yml`` (or ``orqestra.yaml``), the environment and code, in that order of rising
+    priority. Most applications never build one: ``oq.LLM()`` loads them. Build one with ``load_settings()``
+    to read a particular file, or to inspect what is in force. Settings are immutable; ``evolve(...)`` returns
+    a changed copy.
+
+    Keys in a settings file must be ``${VARIABLE}`` references; a plain key in a file is refused.
 
     Example:
-        >>> settings = load_settings()
-        >>> settings.resolve_model("strong")         # a ModelRef
-        >>> settings.request_defaults("strong")      # {'temperature': 0.1, 'max_tokens': 1000}
-        >>> settings.api_key("strong")               # looked up in the environment now
-        >>> settings.llm.retry.delay_for(2)
-        >>> budget = settings.new_budget()           # None when no limits are set
+        ```python
+        import orqestra as oq
+
+        settings = oq.load_settings("llm.yml")
+        print(settings.llm.retry.max_attempts, settings.llm.routing.strategy)
+        print(settings.resolve_model("fast"))   # the provider and model behind the id "fast"
+
+        llm = oq.LLM(settings=settings)
+        ```
     """
 
     llm: LLMSettings = Field(default_factory=LLMSettings)

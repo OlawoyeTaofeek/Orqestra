@@ -24,7 +24,15 @@ classifiers = [
 ]
 dependencies = [
     "certifi",
+    "fastembed>=0.10.0",
     "httpx2>=2.18.2",
+    "langchain>=1.7.1",
+    "langchain-community>=0.4.2",
+    "langchain-core>=1.9.7",
+    "langchain-google-genai>=4.6.1",
+    "langchain-ollama>=1.2.0",
+    "langchain-openai>=1.8.11",
+    "langchain-qdrant>=1.1.0",
     "pydantic>=2.6",
     "pyyaml>=6.0",
     "rich>=13.0",  # 13+ has everything the CLI and UI use; a higher floor broke installs next to Apache Airflow (rich<14)

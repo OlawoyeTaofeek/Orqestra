@@ -16,54 +16,54 @@ oq.errors.RateLimitError           # everything else is in a module
 | Name | What it is |
 |---|---|
 | `oq.LLM` | A client for one model, or for several with routing and fallback |
-| `oq.Agent` | A model with instructions, tools and limits |
+| `oq.Agent` | A model with instructions, tools and limits, that works until it has an answer |
 | `oq.AgentResult` | The outcome of one agent run |
 | `oq.AllowTools` | Only the named tools (or tools carrying one of the tags) may run; everything else is denied |
-| `oq.ApprovalDecision` | A human's answer to an approval request |
-| `oq.ArgumentGuard` | Act on a tool's arguments: `when(arguments)` is true -> `action` |
-| `oq.AudioPart` | Audio content for speech-capable models (input or generated output) |
+| `oq.ApprovalDecision` | A person's answer to an approval request |
+| `oq.ArgumentGuard` | Deny a tool call, or ask a person, depending on its arguments |
+| `oq.AudioPart` | Audio in a message, for models that can hear or speak |
 | `oq.Budget` | Spending limits for a run, a user or a tenant |
-| `oq.BudgetExceededError` | A spending or token budget *you* configured was exceeded (distinct from the provider's `QuotaExceededError`) |
+| `oq.BudgetExceededError` | A spending or token limit *you* set would be exceeded, so the call was not sent |
 | `oq.CallLimit` | Allow at most `max_calls` calls per run |
-| `oq.ChatResponse` | What a model call returns, independent of provider |
+| `oq.ChatResponse` | What a model call returns, the same for every provider |
 | `oq.DenyTools` | The named tools (and tools carrying one of the tags) may not run |
-| `oq.DocumentPart` | Document content such as PDF, plain text or other supported files |
-| `oq.Fallback` | What to try after a model has used up its retries |
-| `oq.GuardrailResult` | A guardrail's verdict |
+| `oq.DocumentPart` | A document in a message (a PDF, or plain text), for models that read files |
+| `oq.Fallback` | What to try after a model has used up its retries (`oq.Fallback`) |
+| `oq.GuardrailResult` | A guardrail's verdict on a piece of text |
 | `oq.History` | How much of a stored conversation the model sees on the next run |
-| `oq.HookManager` | Registers hooks and runs them at each hook point |
-| `oq.ImagePart` | Image content |
-| `oq.Model` | One model: `Model("openai:gpt-5", id="main", temperature=0.2, api_key="sk-...")` |
+| `oq.HookManager` | Your code around every model call and tool call |
+| `oq.ImagePart` | An image in a message, for models that can see |
+| `oq.Model` | One model with its own name and settings, for `LLM(models=[...])` |
 | `oq.OrqestraError` | Base class for every error raised by Orqestra |
 | `oq.ProviderError` | Something went wrong talking to (or inside) an upstream service |
 | `oq.ReadOnly` | Deny every tool that declares `side_effects=True` |
-| `oq.ReasoningDelta` | A piece of the model's reasoning |
-| `oq.Retry` | How failed attempts are retried on the *same* model |
-| `oq.Routing` | Choosing the first model to try |
-| `oq.RunContext` | Everything one run carries: ids, events, clock, budget, cancellation, deadline |
-| `oq.Settings` | All Orqestra configuration |
-| `oq.StructuredOutputError` | The model's output didn't parse or validate against the requested schema |
-| `oq.TextDelta` | A piece of the reply text |
+| `oq.ReasoningDelta` | A piece of the model's reasoning, as it arrives in a stream, from models that show it |
+| `oq.Retry` | How failed attempts are retried on the *same* model (`oq.Retry`) |
+| `oq.Routing` | Choosing the first model to try (`oq.Routing`) |
+| `oq.RunContext` | Everything one run carries: ids, events, clock, budget, cancellation and deadline |
+| `oq.Settings` | All Orqestra configuration: models, providers, routing, retry, fallback and budget limits |
+| `oq.StructuredOutputError` | The model's answer did not parse or validate against the type you asked for |
+| `oq.TextDelta` | A piece of the reply text, as it arrives in a stream |
 | `oq.ToolCall` | Provider-neutral tool invocation emitted by an assistant |
 | `oq.ToolContext` | What a running tool may know about its call |
 | `oq.ToolExecution` | The outcome of one tool call |
-| `oq.ToolLoop` | Calls the model and its tools until the model answers |
+| `oq.ToolLoop` | Calls a model and runs its tools until the model answers |
 | `oq.ToolLoopResult` | What a `ToolLoop` run produced |
 | `oq.ToolOutcomeUnknownError` | A tool with side effects may or may not have acted, and Orqestra cannot tell which |
-| `oq.Usage` | Normalised token usage for one request (or a sum of several) |
-| `oq.arun_tools` | Run the tool calls of one model turn and return the outcomes in the same order |
-| `oq.assistant` | Build an assistant message |
-| `oq.embed` | An embedder for `"provider:model"` |
-| `oq.handoff` | Describe a handoff to `agent` (see `Handoff`) |
-| `oq.image` | An image generator for `"provider:model"` |
+| `oq.Usage` | The tokens one call used and what they cost, the same for every provider |
+| `oq.arun_tools` | Run the tool calls of one model turn yourself, and return the outcomes in the same order |
+| `oq.assistant` | Build a message from the model, for a conversation you write or replay |
+| `oq.embed` | An embedding model: text in, vectors of numbers out |
+| `oq.handoff` | Let an agent pass the conversation to `agent`, with options |
+| `oq.image` | An image generation model, through Hugging Face for now (`pip install "orqestra[huggingface]"`) |
 | `oq.load_settings` | Build `Settings` from files, environment and overrides (see the module docstring) |
-| `oq.run_tools` | Synchronous `arun_tools` |
-| `oq.speak` | A text-to-speech voice for `"provider:model"` |
-| `oq.system` | Build a system message: `system("You are a helpful assistant.")` |
-| `oq.tool` | Declare a tool |
-| `oq.transcribe` | A speech-to-text model for `"provider:model"` |
-| `oq.user` | Build a user message: `user("hi")` or `user("describe", ImagePart.from_url(u))` |
-| `oq.video` | A video generator for `"provider:model"` |
+| `oq.run_tools` | Run the tool calls of one model turn yourself (the synchronous form of `arun_tools`) |
+| `oq.speak` | A text-to-speech model, through Hugging Face for now (`pip install "orqestra[huggingface]"`) |
+| `oq.system` | Build a system message: the instructions the model follows for the whole conversation |
+| `oq.tool` | Turn a Python function into a tool a model can call |
+| `oq.transcribe` | A speech-to-text model, through Hugging Face for now (`pip install "orqestra[huggingface]"`) |
+| `oq.user` | Build a message from the user (the person talking to the model) |
+| `oq.video` | A video generation model, through Hugging Face for now (`pip install "orqestra[huggingface]"`) |
 
 ## Modules
 

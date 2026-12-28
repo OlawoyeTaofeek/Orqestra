@@ -196,8 +196,29 @@ def _walk(folder: Path) -> Iterable[Path]:
 
 
 def read_path(path: str | os.PathLike[str], *, metadata: Mapping[str, Any] | None = None) -> tuple[list[Document], list[str]]:
-    """``(documents, skipped)`` for a file or folder. In a folder, files that cannot be read (or are not a readable
-    kind) are listed in ``skipped`` as ``"path: reason"``; a single file that cannot be read raises."""
+    """Read a file or a folder, and report what could not be read.
+
+    Use this instead of ``load`` when you want to know which files in a folder were left out.
+
+    Args:
+        path: A file or folder. A folder is read recursively; hidden files, ``__pycache__`` and ``node_modules``
+            are not read.
+        metadata: Labels added to every document. A document's own metadata wins.
+
+    Returns:
+        ``(documents, skipped)``, where ``skipped`` holds ``"path: reason"`` strings for files in a folder that
+        could not be read.
+
+    Raises:
+        DocumentLoadError: A single file could not be read, or ``path`` does not exist.
+
+    Example:
+        ```python
+        from orqestra.knowledge.load import read_path
+
+        documents, skipped = read_path("docs/")
+        ```
+    """
     target = Path(path)
 
     if target.is_file():
@@ -226,21 +247,55 @@ def read_path(path: str | os.PathLike[str], *, metadata: Mapping[str, Any] | Non
 
 
 def load(path: str | os.PathLike[str], *, metadata: Mapping[str, Any] | None = None) -> list[Document]:
-    """Documents from a file, or from every readable file in a folder and below (unreadable ones are skipped; use
-    ``read_path`` to see which). ``metadata`` is added to every document."""
+    """Read documents from a file, or from every readable file in a folder and below.
+
+    The module documentation lists the supported kinds. Unreadable files in a folder are skipped silently here;
+    use ``read_path`` to see which. ``KnowledgeBase.add`` calls this for you when you pass it a path.
+
+    Args:
+        path: A file or folder.
+        metadata: Labels added to every document.
+
+    Returns:
+        The documents: one per file, per PDF page, per CSV row or per JSON item.
+
+    Raises:
+        DocumentLoadError: A single file could not be read, or ``path`` does not exist.
+
+    Example:
+        ```python
+        from orqestra.knowledge import load
+
+        documents = load("handbook.pdf", metadata={"department": "hr"})
+        ```
+    """
     return read_path(path, metadata=metadata)[0]
 
 
 async def aload_url(
     url: str, *, max_bytes: int = 20_000_000, allow_private: bool = False, metadata: Mapping[str, Any] | None = None
 ) -> list[Document]:
-    """Documents from a web page: HTML cleaned to Markdown, a PDF one per page, text as it is.
+    """Download a web page and turn it into documents: HTML cleaned to Markdown, a PDF one per page, text as it is.
 
     Args:
         url: A public ``http`` or ``https`` address.
-        max_bytes: Most bytes downloaded.
-        allow_private: Also allow addresses on your own network (an intranet wiki). Off by default so an address
-            given by a user or a model cannot reach internal services.
+        max_bytes: The most bytes downloaded.
+        allow_private: Also allow addresses on your own network, such as an intranet wiki. It is off by default so
+            that an address given by a user or a model cannot reach internal services.
+        metadata: Labels added to every document.
+
+    Returns:
+        The documents.
+
+    Raises:
+        DocumentLoadError: The page could not be fetched, is larger than ``max_bytes``, or is not text.
+
+    Example:
+        ```python
+        from orqestra.knowledge import load_url
+
+        documents = load_url("https://example.com/faq")      # in async code: await aload_url(...)
+        ```
     """
     from orqestra.toolkit._net import FetchError, fetch, new_client
 
@@ -293,5 +348,18 @@ def _fetch_bytes(url: str, *, max_bytes: int) -> tuple[bytes, str]:
 def load_url(
     url: str, *, max_bytes: int = 20_000_000, allow_private: bool = False, metadata: Mapping[str, Any] | None = None
 ) -> list[Document]:
-    """Synchronous twin of ``aload_url``. Inside async code, use ``await aload_url(...)``."""
+    """Synchronous ``aload_url``. Inside async code, use ``await aload_url(...)``.
+
+    Args:
+        url: A public ``http`` or ``https`` address.
+        max_bytes: The most bytes downloaded.
+        allow_private: Also allow addresses on your own network.
+        metadata: Labels added to every document.
+
+    Returns:
+        The documents.
+
+    Raises:
+        DocumentLoadError: The page could not be fetched or read.
+    """
     return run_sync(aload_url(url, max_bytes=max_bytes, allow_private=allow_private, metadata=metadata))

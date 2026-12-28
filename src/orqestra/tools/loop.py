@@ -102,14 +102,21 @@ async def arun_tools(
     timeout: float | None = 60.0,
     max_parallel: int = 8,
 ) -> list[ToolExecution]:
-    """Run the tool calls of one model turn and return the outcomes in the same order.
+    """Run the tool calls of one model turn yourself, and return the outcomes in the same order.
+
+    Use this when you write your own loop around ``llm.chat``; ``ToolLoop`` and ``Agent`` do it for you. The
+    same safety rules apply: argument checks, guards, approvals, timeouts and "never twice" for tools with
+    side effects.
 
     Calls run in parallel, except tools declared ``parallel_safe=False``. A failing, unknown or badly called tool
     gives an error *result* (``execution.is_error``) the model can read, not an exception.
 
-    >>> response = await llm.achat(messages, tools=[get_weather])
-    >>> done = await arun_tools(response.tool_calls, [get_weather])
-    >>> messages += [response.message, *(e.message for e in done)]
+    Example:
+        ```python
+        response = await llm.achat(messages, tools=[get_weather])
+        done = await oq.arun_tools(response.tool_calls, [get_weather])
+        messages += [response.message, *(execution.message for execution in done)]
+        ```
 
     Args:
         calls: ``response.tool_calls``.
@@ -135,7 +142,28 @@ def run_tools(
     timeout: float | None = 60.0,
     max_parallel: int = 8,
 ) -> list[ToolExecution]:
-    """Synchronous ``arun_tools``."""
+    """Run the tool calls of one model turn yourself (the synchronous form of ``arun_tools``).
+
+    Example:
+        ```python
+        import orqestra as oq
+
+
+        @oq.tool
+        def get_price(item: str) -> int:
+            \"\"\"Today's price of an item at the market, in naira.\"\"\"
+            return {"rice": 85000}.get(item.lower(), 0)
+
+
+        llm = oq.LLM("openai:gpt-4o-mini")
+        messages = [oq.user("How much is rice today?")]
+        response = llm.chat(messages, tools=[get_price])
+
+        done = oq.run_tools(response.tool_calls, [get_price])
+        messages += [response.message, *(execution.message for execution in done)]
+        print(llm.chat(messages, tools=[get_price]).text)
+        ```
+    """
     return run_sync(
         arun_tools(calls, tools, context, hooks=hooks, guards=guards, approvals=approvals, timeout=timeout, max_parallel=max_parallel)
     )
@@ -164,6 +192,10 @@ class ToolLoopStep:
 @dataclass(frozen=True, slots=True)
 class ToolLoopResult:
     """What a ``ToolLoop`` run produced.
+
+    The most-used values are properties: ``text`` (the answer), ``parsed`` (with ``response_format``),
+    ``executions`` (every tool call that ran), ``usage`` and ``cost_usd`` (every model call together),
+    ``finished`` and ``response`` (the last model response).
 
     Attributes:
         messages: The whole conversation (your messages, the model's, the tool results). Always valid to send again.
@@ -361,7 +393,16 @@ class _State:
 
 
 class ToolLoop:
-    """Calls the model and its tools until the model answers. Reusable and safe to share between concurrent runs.
+    """Calls a model and runs its tools until the model answers.
+
+    ``ToolLoop`` is the plain tool loop: a client, a list of tools and limits. ``Agent`` is built on the same
+    engine and adds instructions, typed answers, sessions, teams and durable runs; use ``ToolLoop`` when you
+    want the loop and nothing else, for example inside your own framework.
+
+    Each round, the model is called with the conversation and the tools. If it asks for tools, they run (in
+    parallel where allowed), their results are added to the conversation, and the model is called again. The
+    loop ends when the model answers, an ``ends_run`` tool succeeds, or a limit stops it. A loop holds no
+    state between runs: reuse it, and share it between concurrent runs.
 
     Args:
         llm: The client to ask. Its hooks, routing, retry and fallback apply to every model call.
@@ -389,6 +430,25 @@ class ToolLoop:
         MaxIterationsExceededError, LoopDetectedError, BudgetExceededError: A limit was reached (``on_limit="raise"``).
         ProviderError, FallbackExhaustedError, ...: A model call failed for good.
         ToolFatalError, ToolOutcomeUnknownError, ApprovalError ...: A tool failure that must not be shown to the model.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+
+        @oq.tool
+        def get_price(item: str) -> int:
+            \"\"\"Today's price of an item at the market, in naira.\"\"\"
+            return {"rice": 85000, "beans": 60000}.get(item.lower(), 0)
+
+
+        shop = oq.ToolLoop(oq.LLM("openai:gpt-4o-mini"), [get_price], max_steps=5, max_cost_usd=0.05)
+        result = shop.run("How much do 2 bags of rice and 1 bag of beans cost?")
+
+        print(result.text)
+        for done in result.executions:
+            print(done.call.name, done.call.arguments, "->", done.result.content)
+        ```
     """
 
     def __init__(
@@ -448,28 +508,59 @@ class ToolLoop:
 
     # ================================================================ public
     async def arun(self, prompt: PromptInput, *, context: RunContext | None = None, **options: Any) -> ToolLoopResult:
-        """Run until the model answers.
+        """Run until the model answers (the async form of ``run``).
 
         Args:
             prompt: A string or a list of messages (for example ``[*result.messages, user("...")]``).
             context: The run this belongs to. Defaults to the active run, else a fresh one.
             **options: Passed to every ``llm.achat`` (``model``, ``temperature``, ``response_format``, ``reasoning`` ...).
                 A ``tool_choice`` that forces a tool applies to the first call only; otherwise the model could never answer.
+
+        Returns:
+            The ``ToolLoopResult``: ``text``, ``parsed``, ``messages``, ``steps``, ``executions``, ``usage``,
+            ``cost_usd`` and ``stop_reason``.
+
+        Raises:
+            The errors listed on the class.
         """
         stream = self._start(prompt, context, options, streaming=False)
 
         return await stream.collect()
 
     def run(self, prompt: PromptInput, *, context: RunContext | None = None, **options: Any) -> ToolLoopResult:
-        """Synchronous ``arun``. Works in scripts, web handlers and Jupyter."""
+        """Run until the model answers (the synchronous form of ``arun``).
+
+        Works in scripts, web handlers and Jupyter notebooks. Continue a conversation by passing the last
+        result's messages back:
+
+        Example:
+            ```python
+            first = shop.run("How much is a bag of rice?")
+            second = shop.run([*first.messages, oq.user("And two bags of beans?")])
+            print(second.text)
+            ```
+        """
         return run_sync(self.arun(prompt, context=context, **options))
 
     def astream(self, prompt: PromptInput, *, context: RunContext | None = None, **options: Any) -> ToolLoopStream:
-        """``arun`` as a stream: text as the model writes it, and each tool call as it finishes."""
+        """Run and see the text as the model writes it, and each tool call as it finishes.
+
+        After the loop, ``stream.result`` is the ``ToolLoopResult``. It takes the arguments of ``arun``.
+        """
         return self._start(prompt, context, options, streaming=True)
 
     def stream(self, prompt: PromptInput, *, context: RunContext | None = None, **options: Any) -> SyncToolLoopStream:
-        """Synchronous ``astream``."""
+        """Run and see progress as it happens (the synchronous form of ``astream``).
+
+        Example:
+            ```python
+            stream = shop.stream("How much is a bag of beans?")
+            for item in stream:
+                if isinstance(item, oq.TextDelta):
+                    print(item.text, end="")
+            print(stream.result.cost_usd)
+            ```
+        """
         return SyncToolLoopStream(self.astream(prompt, context=context, **options))
 
     # ================================================================= setup

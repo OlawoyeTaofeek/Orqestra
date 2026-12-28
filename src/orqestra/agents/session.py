@@ -54,6 +54,10 @@ SUMMARY_PROMPT = (
 class History:
     """How much of a stored conversation the model sees on the next run.
 
+    A session keeps the whole conversation; ``History`` only decides what is sent to the model. Long chats then
+    stay affordable and inside the model's context window, and nothing is lost from the store. Give it to an
+    agent with ``history=``.
+
     Args:
         max_turns: Keep the last this many turns (a turn starts at a user message). ``None``: no limit.
         max_tokens: Keep the newest turns that fit in about this many tokens (estimated). ``None``: no limit.
@@ -66,9 +70,16 @@ class History:
             Its cost counts in the run.
         summary_words: About how long a summary may be.
 
-    >>> oq.History(max_turns=10)                      # the last ten exchanges
-    >>> oq.History(max_tokens=8_000, clear_tool_results_after=3)
-    >>> oq.History(max_turns=6, summarize=True)       # older turns become a running summary
+    Example:
+        ```python
+        import orqestra as oq
+
+        oq.History(max_turns=10)                                    # the last ten exchanges
+        oq.History(max_tokens=8_000, clear_tool_results_after=3)    # a token budget; old lookups shortened
+        recent = oq.History(max_turns=6, summarize=True)            # older turns become a running summary
+
+        agent = oq.Agent("openai:gpt-4o-mini", history=recent)
+        ```
     """
 
     max_turns: int | None = None

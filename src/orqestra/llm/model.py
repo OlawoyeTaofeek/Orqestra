@@ -34,10 +34,68 @@ def _safe_id(text: str) -> str:
 
 
 class Model(ModelEntry):
-    """One model: ``Model("openai:gpt-5", id="main", temperature=0.2, api_key="sk-...")``.
+    """One model with its own name and settings, for ``LLM(models=[...])``.
 
-    Every ``ModelEntry`` field is accepted as a keyword. Anything left out falls back to the ``llm``
-    section's shared defaults, then to the provider's own configuration.
+    A plain ``"provider:model"`` string is enough for most code. Use ``Model`` when a model needs something of
+    its own: an ``id`` to pick it by, a temperature, a key from somewhere other than the environment, a server
+    address, or a price Orqestra does not know. ``Model`` is the same thing as an item of ``llm.models`` in
+    ``llm.yml``, so code and the settings file describe a model the same way.
+
+    Anything left out comes from the ``llm`` section's shared defaults, then from the provider's own settings.
+
+    Args:
+        model: ``"provider:model"``, such as ``"openai:gpt-4o-mini"`` or ``"ollama:llama3.2"``.
+        id: The name to pick this model by (``chat(..., model="fast")``, ``Routing(prefer=[...])``). Defaults
+            to the model name made safe: ``"deepseek:deepseek-chat"`` becomes ``"deepseek-chat"``. Letters,
+            digits, ``_``, ``-`` and ``.``.
+        type: The provider type, for a provider name of your own (``"openai_compat"`` for any
+            OpenAI-compatible server).
+        base_url: The server's address, for your own server or a proxy.
+        api_key: The key, when it does not come from the provider's environment variable. Stored masked: it
+            never appears in ``repr``, logs or traces.
+        organization: The organisation or project, for providers that have one (OpenAI).
+        api_version: The API version, for providers that need one (Azure OpenAI).
+        region: The region, for providers that serve several.
+        headers: Extra HTTP headers sent with every request.
+        options: Extra fields sent in every request body, as they are.
+        temperature: The default temperature, from 0 to 2.
+        top_p: The default nucleus-sampling value, above 0 and at most 1.
+        max_tokens: The default most output tokens.
+        timeout: Seconds one request may take.
+        reasoning: The default reasoning effort, for models that reason (``"low"``, ``"medium"``, ``"high"``).
+        provider_options: Options for one provider only, by provider name.
+        input_cost_per_mtok: Your price for input, in dollars per million tokens. It takes priority over
+            every price list. Use ``0`` for a free local model, so cost limits work with it.
+        output_cost_per_mtok: Your price for output, in dollars per million tokens.
+        capabilities: What the model can do, for a model Orqestra does not know (your own deployment), so
+            requests it cannot handle are still refused before they are sent.
+        enabled: ``False`` keeps the model in the list without using it.
+
+    Raises:
+        ValueError: The model reference or the id is not valid, or a value is out of range.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        llm = oq.LLM(models=[
+            oq.Model("openai:gpt-4o-mini", id="fast", temperature=0.2),
+            oq.Model("ollama:llama3.2", id="local", input_cost_per_mtok=0, output_cost_per_mtok=0),
+        ])
+
+        llm.chat("Hello", model="local")   # pick one by its id
+        ```
+
+        A server of your own that speaks the OpenAI API (vLLM, LM Studio, llama.cpp):
+
+        ```python
+        local = oq.Model(
+            "lab:qwen3-8b",
+            type="openai_compat",
+            base_url="http://localhost:8000/v1",
+            api_key="none",   # a server without keys still needs a value
+        )
+        ```
     """
 
     def __init__(

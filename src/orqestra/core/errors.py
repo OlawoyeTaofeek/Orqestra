@@ -232,7 +232,9 @@ def _error_summary(error: BaseException | None) -> dict[str, Any] | None:
 class OrqestraError(Exception):
     """Base class for every error raised by Orqestra.
 
-    Catch this to handle any SDK failure in one place.
+    Catch this to handle any SDK failure in one place. Provider errors are translated into Orqestra errors,
+    so you never need to catch an exception from a vendor library. Every message says what happened and,
+    where it can, what to do next. The full list is in ``oq.errors``.
 
     Attributes:
         message: Human-readable description (also the body of `str(error)`).
@@ -241,6 +243,19 @@ class OrqestraError(Exception):
         fallback_eligible: Whether trying a *different* model or provider may
             succeed. Independent of `retryable`: an expired key or an empty
             balance is not retryable, but another provider's key may work.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        llm = oq.LLM("openai:gpt-4o-mini")
+        try:
+            answer = llm.chat("Hello")
+        except oq.errors.RateLimitError as error:
+            print("Still busy after retries:", error)
+        except oq.OrqestraError as error:
+            print(error.code, error.retryable, error)
+        ```
     """
 
     code: ClassVar[str] = "orqestra_error"
@@ -1088,11 +1103,12 @@ class StreamTimeoutError(StreamInterruptedError):
 
 
 class StructuredOutputError(OrqestraError):
-    """The model's output didn't parse or validate against the requested schema.
+    """The model's answer did not parse or validate against the type you asked for.
 
-    `text` is the raw output and `raw_error` the validation error, so callers can
-    log them or re-prompt the model with the failure. `response` is the model's
-    whole response when there was one (its usage is already counted).
+    Raised by ``chat(..., response_format=YourModel)``. ``text`` is the raw output and ``raw_error`` the
+    validation error, so you can log them or ask the model again with the problem. ``response`` is the model's
+    whole response when there was one (its usage is already counted). Agents (``output_type=``) and tool loops
+    (``output_retries=``) show the model its mistake and let it answer again before raising this.
     """
 
     code = "structured_output_invalid"
@@ -1416,8 +1432,25 @@ def raise_not_built(module: str, what: str, stage: str) -> NoReturn:
     )
 
 class BudgetExceededError(OrqestraError):
-    """A spending or token budget *you* configured was exceeded (distinct from the
-    provider's `QuotaExceededError`). Used for per-tenant / per-run cost caps."""
+    """A spending or token limit *you* set would be exceeded, so the call was not sent.
+
+    Raised before a model call (or a paid tool call) whose worst-case cost or tokens no longer fit in a
+    ``Budget``, an agent's ``max_cost_usd`` or a tool loop's limits. Nothing was sent and nothing was paid.
+    This is different from the provider's ``QuotaExceededError``, which means your account with the provider
+    has run out.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        run = oq.RunContext(budget=oq.Budget(max_llm_calls=1))
+        llm = oq.LLM("openai:gpt-4o-mini")
+        llm.chat("First", context=run)
+        try:
+            llm.chat("Second", context=run)
+        except oq.BudgetExceededError as error:
+            print(error)   # names the limit that would be broken
+        ```"""
     code = "budget_exceeded"
 
     def __init__(

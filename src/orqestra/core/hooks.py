@@ -453,12 +453,40 @@ class _Outcome:
 
 
 class HookManager:
-    """Registers hooks and runs them at each hook point.
+    """Your code around every model call and tool call.
 
-    Register with the typed decorators (``before_llm``, ``after_llm``, ``on_llm_error``,
-    ``before_tool``, ``after_tool``, ``on_tool_error``, ``on_run_start``, ``on_run_end``)
-    or ``register(point, fn)``. The runtime calls the ``run_*`` / ``llm_*`` / ``tool_*``
-    methods; application code rarely does.
+    A hook can watch (logging, metrics), change a request, answer from a cache, recover from an error, or
+    block. Register hooks with the decorators ``before_llm``, ``after_llm``, ``on_llm_error``,
+    ``before_tool``, ``after_tool``, ``on_tool_error``, ``on_run_start`` and ``on_run_end``, or with
+    ``register(point, fn)``. Then give the manager to a client: ``oq.LLM(..., hooks=hooks)``, or
+    ``oq.Agent(..., hooks=hooks)``.
+
+    A hook returns ``None`` to change nothing, or a ``HookResult`` (``oq.hooks.HookResult.replace(...)``,
+    ``.block(...)``...). Hooks run in ``priority`` order. A hook that raises stops the run (fail closed);
+    register logging hooks with ``critical=False`` so their failures are only reported.
+
+    The runtime calls the ``run_*``, ``llm_*`` and ``tool_*`` methods; application code rarely does.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        hooks = oq.HookManager()
+
+
+        @hooks.before_llm(priority=10)
+        def cap_tokens(payload):
+            if (payload.request.max_tokens or 0) > 2000:
+                return oq.hooks.HookResult.replace(payload.request.evolve(max_tokens=2000))
+
+
+        @hooks.after_tool(critical=False)
+        def log_tool(payload):
+            print("tool finished:", payload.call.name)
+
+
+        llm = oq.LLM("openai:gpt-4o-mini", hooks=hooks)
+        ```
     """
 
     def __init__(self) -> None:

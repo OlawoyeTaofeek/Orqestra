@@ -91,8 +91,14 @@ DEFAULT_SEPARATORS: tuple[Separator, ...] = ("\n\n", "\n", SENTENCE_END, " ", ""
 
 @dataclass(frozen=True, slots=True)
 class Piece:
-    """A chunk's text and where it is in the document: ``text == document[start:end]``. ``heading`` is the heading
-    path the chunk sits under (``"Refunds > Damaged items"``), when the splitter knows it."""
+    """A chunk's text and where it sits in the document, so that ``text == document[start:end]``.
+
+    Attributes:
+        text: The chunk.
+        start: Its first character's position.
+        end: The position just after its last character.
+        heading: The heading path above it (``"Refunds > Damaged items"``), when the splitter knows it.
+    """
 
     text: str
     start: int
@@ -102,7 +108,12 @@ class Piece:
 
 @dataclass(frozen=True, slots=True)
 class SplitResult:
-    """What an async splitter returns: the pieces, and what any model calls used."""
+    """What an async splitter returns.
+
+    Attributes:
+        pieces: The chunks, in order.
+        usage: What any model calls used, or None.
+    """
 
     pieces: list[Piece]
     usage: Usage | None = None
@@ -110,7 +121,11 @@ class SplitResult:
 
 @runtime_checkable
 class Splitter(Protocol):
-    """Anything that cuts a text into pieces. ``name`` describes it (re-indexing happens when it changes)."""
+    """The interface for cutting a text into pieces.
+
+    Any callable ``(text) -> list[Piece]`` with a ``name`` works. A knowledge base re-indexes documents when the
+    name changes, so include your settings in it.
+    """
 
     name: str
 
@@ -119,11 +134,23 @@ class Splitter(Protocol):
 
 @runtime_checkable
 class AsyncSplitter(Protocol):
-    """A splitter that calls a model (embeddings) to decide where to cut."""
+    """A splitter that calls a model, such as an embedding model, to decide where to cut.
+
+    A knowledge base awaits its ``asplit`` and adds the cost to the result of ``add``.
+    """
 
     name: str
 
-    async def asplit(self, text: str) -> SplitResult: ...
+    async def asplit(self, text: str) -> SplitResult:
+        """Cut ``text`` into pieces.
+
+        Args:
+            text: The document.
+
+        Returns:
+            A ``SplitResult``.
+        """
+        ...
 
 
 # ------------------------------------------------------------------ the machinery
@@ -340,17 +367,34 @@ def recursive(
     keep: Literal["end", "start"] = "end",
     length: Length = len,
 ) -> Splitter:
-    """Cut at paragraphs, then lines, sentences, words and finally characters, as far as needed to fit ``size``,
-    then pack neighbouring parts together up to ``size`` with ``overlap`` repeated between chunks.
+    """Cut at paragraphs, then lines, sentences, words and finally characters, only as far as needed to fit ``size``,
+    then pack neighbouring parts together.
+
+    This is the default splitter, and the right first choice for most text.
 
     Args:
         size: The longest chunk, in ``length`` units.
-        overlap: How much of the end of a chunk the next one repeats, in ``length`` units.
-        separators: Where to cut, coarsest first: strings, or ``re.compile(...)`` patterns. End with ``""`` to allow
-            cutting anywhere as a last resort.
-        keep: Whether a separator stays at the end of the part before it (``"end"``) or starts the part after it
-            (``"start"``, for separators such as ``"\\nclass "``).
-        length: How to measure (``len`` by default; ``split.tokens(...)`` for tokens).
+        overlap: How much of the end of a chunk the next one repeats.
+        separators: Where to cut, coarsest first: strings or compiled patterns. End with ``""`` to allow cutting
+            anywhere as a last resort.
+        keep: Whether a separator ends the part before it (``"end"``) or starts the part after it (``"start"``,
+            for separators such as ``"\\nclass "``).
+        length: How to measure size. Characters by default; ``split.tokens(...)`` counts tokens.
+
+    Returns:
+        A splitter.
+
+    Raises:
+        ValueError: ``size``, ``overlap`` or ``keep`` is out of range.
+
+    Example:
+        ```python
+        from orqestra.knowledge import split
+
+        cut = split.recursive(size=40, overlap=0)
+        [piece.text for piece in cut("First point here.\\n\\nSecond point follows it.")]
+        # ['First point here.', 'Second point follows it.']
+        ```
     """
     return _Recursive(
         size,
@@ -365,13 +409,40 @@ def recursive(
 
 
 def by_sentence(size: int = 1000, overlap: int = 150, *, length: Length = len) -> Splitter:
-    """Whole sentences packed up to ``size``. A sentence longer than ``size`` is cut at words. Sentence ends are found
-    after ``. ! ? …`` (not after "Dr.", "e.g." or an initial) and the Arabic, Devanagari, Ethiopic and CJK stops."""
+    """Pack whole sentences together up to ``size``.
+
+    Sentence ends are found after ``. ! ?`` and the ellipsis (not after "Dr.", "e.g." or an initial) and after the
+    Arabic, Devanagari, Ethiopic and CJK stops. A sentence longer than ``size`` is cut at words.
+
+    Args:
+        size: The longest chunk.
+        overlap: How much each chunk repeats of the one before.
+        length: How to measure size.
+
+    Returns:
+        A splitter.
+
+    Raises:
+        ValueError: ``size`` or ``overlap`` is out of range.
+    """
     return _Recursive(size, overlap, (SENTENCE_END, " ", ""), length, f"by_sentence(size={size}, overlap={overlap}, length={_name(length)})")
 
 
 def by_characters(size: int = 1000, overlap: int = 0) -> Splitter:
-    """Fixed windows of ``size`` characters, each starting ``size - overlap`` after the last."""
+    """Fixed windows of ``size`` characters, each starting ``size - overlap`` after the one before.
+
+    It may cut in the middle of a word; prefer ``recursive`` for prose.
+
+    Args:
+        size: The window length.
+        overlap: Characters shared by neighbouring windows.
+
+    Returns:
+        A splitter.
+
+    Raises:
+        ValueError: ``size`` or ``overlap`` is out of range.
+    """
     _check(size, overlap)
 
     class _Windows:
@@ -393,7 +464,11 @@ def by_characters(size: int = 1000, overlap: int = 0) -> Splitter:
 
 
 def whole() -> Splitter:
-    """The whole document as one chunk. For short texts: FAQ entries, product descriptions, notes."""
+    """Keep the whole document as one chunk, for short texts such as FAQ entries and product descriptions.
+
+    Returns:
+        A splitter.
+    """
 
     class _Whole:
         name = "whole()"
@@ -408,12 +483,25 @@ def whole() -> Splitter:
 
 # ------------------------------------------------------------------ tokens
 def tokens(encoding: str | Any = "cl100k_base") -> Length:
-    """A token counter to use as ``length``.
+    """Make a token counter to use as a splitter's ``length``.
 
     Args:
-        encoding: A tiktoken encoding (``"cl100k_base"``, ``"o200k_base"``) or OpenAI model name
-            (``"gpt-4o-mini"``), which needs ``pip install tiktoken``; or any tokenizer with ``encode(text)``, such
-            as a Hugging Face ``AutoTokenizer``.
+        encoding: A tiktoken encoding (``"cl100k_base"``, ``"o200k_base"``) or an OpenAI model name, which needs
+            ``pip install tiktoken``; or any tokenizer with ``encode(text)``, such as a Hugging Face tokenizer.
+
+    Returns:
+        A function from text to its number of tokens.
+
+    Raises:
+        ProviderNotInstalledError: A name was given and tiktoken is not installed.
+        TypeError: The object has no ``encode`` method.
+
+    Example:
+        ```python
+        from orqestra.knowledge import split
+
+        cut = split.recursive(size=300, overlap=40, length=split.tokens("cl100k_base"))
+        ```
     """
     if isinstance(encoding, str):
         try:
@@ -455,8 +543,20 @@ def tokens(encoding: str | Any = "cl100k_base") -> Length:
 
 
 def by_tokens(size: int = 500, overlap: int = 50, *, encoding: str | Any = "cl100k_base", separators: Sequence[Separator] = DEFAULT_SEPARATORS) -> Splitter:
-    """``recursive`` with sizes in tokens: chunks fit a model's token budget exactly, cut at paragraphs, lines,
-    sentences and words (never inside a word unless one word is longer than ``size``)."""
+    """``recursive`` with sizes measured in model tokens, so chunks fit a token budget.
+
+    Args:
+        size: The longest chunk, in tokens.
+        overlap: Tokens each chunk repeats of the one before.
+        encoding: See ``tokens``.
+        separators: Where to cut, coarsest first.
+
+    Returns:
+        A splitter.
+
+    Raises:
+        ProviderNotInstalledError: tiktoken is needed and not installed.
+    """
     return recursive(size, overlap, separators=separators, length=tokens(encoding))
 
 
@@ -507,12 +607,32 @@ def _headings(text: str, levels: int) -> list[tuple[int, int, str]]:
 
 
 def by_heading(max_size: int = 2000, overlap: int = 150, *, levels: int = 6, length: Length = len) -> Splitter:
-    """One chunk per Markdown section, each labelled with its heading path (``"Refunds > Damaged items"``). A section
-    longer than ``max_size`` is split further with ``markdown``'s rules (code blocks kept whole where they fit).
+    """One chunk per Markdown section, each labelled with its heading path, such as ``"Refunds > Damaged items"``.
 
-    Understands ``#`` to ``######`` headings (up to ``levels``) and underlined ones (``===`` and ``---``). A ``#``
-    inside a fenced code block (a shell comment) is not a heading, and YAML front matter is not a section. Text
-    before the first heading is its own section."""
+    It understands ``#`` headings and underlined (``===``, ``---``) ones. A ``#`` inside a fenced code block is
+    not a heading, and YAML front matter is not a section. Text before the first heading is its own section. A
+    section longer than ``max_size`` is split further by ``markdown``'s rules.
+
+    Args:
+        max_size: The longest chunk.
+        overlap: Repetition between the parts of an over-long section.
+        levels: The deepest heading level that starts a new chunk, 1 to 6.
+        length: How to measure size.
+
+    Returns:
+        A splitter.
+
+    Raises:
+        ValueError: A setting is out of range.
+
+    Example:
+        ```python
+        from orqestra.knowledge import split
+
+        pieces = split.by_heading()("# Refunds\\n\\nAsk within 14 days.\\n\\n## Damaged items\\n\\nSend a photo.")
+        [piece.heading for piece in pieces]        # ['Refunds', 'Refunds > Damaged items']
+        ```
+    """
     _check(max_size, overlap)
 
     if not 1 <= levels <= 6:
@@ -755,8 +875,13 @@ _ALIASES = {
 
 
 def languages() -> list[str]:
-    """The languages ``code`` knows (``code`` also accepts common aliases and file extensions: ``"py"``, ``"ts"``,
-    ``"c++"``, ``"md"`` ...)."""
+    """The languages ``code`` can split.
+
+    ``code`` also accepts common aliases and file extensions, such as ``"py"``, ``"ts"``, ``"c++"`` and ``"md"``.
+
+    Returns:
+        Their names, sorted.
+    """
     return sorted(_LANGUAGES)
 
 
@@ -771,15 +896,29 @@ def _language(name: str) -> str:
 
 
 def code(language: str, size: int = 1500, overlap: int = 150, *, length: Length = len) -> Splitter:
-    """Cut source code (or Markdown, LaTeX, HTML, reStructuredText, YAML, TOML) where its structure allows: classes
-    and functions first, keeping a doc comment or decorator with the definition below it, then blocks, then blank
-    lines, lines and words.
+    """Cut source code or a markup format where its structure allows.
+
+    Classes and functions come first, keeping a doc comment or decorator with the definition below it, then
+    blocks, blank lines, lines and words. Also handles Markdown, LaTeX, HTML, reStructuredText, YAML and TOML.
 
     Args:
-        language: One of ``split.languages()``, or an alias or file extension (``"py"``, ``".ts"``, ``"c++"``).
-        size: The longest chunk, in ``length`` units.
+        language: One of ``split.languages()``, or an alias or file extension.
+        size: The longest chunk.
         overlap: How much each chunk repeats of the one before.
-        length: How to measure (``split.tokens(...)`` for tokens).
+        length: How to measure size.
+
+    Returns:
+        A splitter.
+
+    Raises:
+        ValueError: The language is unknown, or ``size`` or ``overlap`` is out of range.
+
+    Example:
+        ```python
+        from orqestra.knowledge import split
+
+        cut = split.code("python", size=800, overlap=0)
+        ```
     """
     key = _language(language)
     structural, tail = _LANGUAGES[key]
@@ -797,9 +936,22 @@ def code(language: str, size: int = 1500, overlap: int = 150, *, length: Length 
 
 
 def markdown(size: int = 1500, overlap: int = 150, *, length: Length = len) -> Splitter:
-    """Cut Markdown at headings (largest first), code blocks, horizontal rules and paragraphs, never inside a fenced
-    code block or front matter unless the block alone is longer than ``size``. Use ``by_heading`` instead to get one
-    chunk per section labelled with its heading path."""
+    """Cut Markdown at headings (largest first), code blocks, horizontal rules and paragraphs.
+
+    A fenced code block or front matter is kept whole unless it alone is longer than ``size``. Use ``by_heading``
+    instead to get one chunk per section, labelled with its heading path.
+
+    Args:
+        size: The longest chunk.
+        overlap: How much each chunk repeats of the one before.
+        length: How to measure size.
+
+    Returns:
+        A splitter.
+
+    Raises:
+        ValueError: ``size`` or ``overlap`` is out of range.
+    """
     return code("markdown", size, overlap, length=length)
 
 
@@ -828,9 +980,19 @@ def _cosine_distance(a: Sequence[float], b: Sequence[float]) -> float:
 
 
 class SemanticSplitter:
+    """A splitter that cuts where the topic changes, found with embeddings.
+
+    Create it with ``semantic(...)``, which documents the settings. It is an ``AsyncSplitter``: a knowledge base
+    awaits ``asplit``. Calling it directly also works, synchronously.
+    """
     def __init__(
         self, embedder: EmbedderLike, threshold: ThresholdKind, amount: float | None, buffer: int, max_size: int, min_size: int, length: Length
     ) -> None:
+        """Create the splitter. Use ``semantic(...)``, which has the defaults and describes each setting.
+
+        Raises:
+            ValueError: ``threshold``, ``buffer`` or ``min_size`` is out of range.
+        """
         from orqestra.knowledge.embed import as_embedder
 
         if threshold not in _DEFAULT_AMOUNT:
@@ -891,6 +1053,16 @@ class SemanticSplitter:
         return {i for i, value in enumerate(values) if value > limit}
 
     async def asplit(self, text: str) -> SplitResult:
+        """Cut ``text`` where the meaning changes.
+
+        A text of fewer than three sentences is split by size instead, without calling the model.
+
+        Args:
+            text: The document.
+
+        Returns:
+            A ``SplitResult`` with the pieces and the embedding usage.
+        """
         if not text.strip():
             return SplitResult([])
 
@@ -958,20 +1130,40 @@ def semantic(
     """Cut where the topic changes: each sentence is embedded with its neighbours, and a cut is made where one
     sentence's meaning is far from the next one's.
 
-    Costs one embedding per sentence when the document is added (not again while it is unchanged; a knowledge base
-    charges it to the run's budget and reports it in ``AddResult.cost_usd``). Best for long texts without headings:
-    transcripts, reports, articles.
+    It costs one embedding per sentence when a document is added, not again while it is unchanged. A knowledge
+    base charges it to the run's budget and includes it in ``AddResult.cost_usd``. Best for long texts without
+    headings: transcripts, reports and articles.
 
     Args:
-        embedder: A model name or an ``Embedder`` (it may differ from the knowledge base's).
-        threshold: How a big change is recognised: ``"percentile"`` (distances above the ``amount`` percentile,
-            default 95), ``"std"`` (``amount`` standard deviations above the mean, default 3), ``"iqr"`` (``amount``
-            interquartile ranges above the third quartile, default 1.5), or ``"gradient"`` (where the distance rises
-            fastest, default 95th percentile; for texts whose topics shift gradually).
-        amount: The threshold's number (see above).
+        embedder: A model name or an ``Embedder``. It may differ from the knowledge base's.
+        threshold: How a big change is recognised:
+
+            * ``"percentile"``: distances above the ``amount`` percentile (default 95).
+            * ``"std"``: ``amount`` standard deviations above the mean (default 3).
+            * ``"iqr"``: ``amount`` interquartile ranges above the third quartile (default 1.5).
+            * ``"gradient"``: where the distance rises fastest (default 95th percentile), for texts whose topics
+              shift gradually.
+        amount: The threshold's number, as above.
         buffer: Sentences on each side embedded with each sentence, to smooth out short ones.
         max_size: The longest chunk; a longer topic is split with ``recursive``.
         min_size: Shorter groups join their neighbour.
-        length: How to measure sizes.
+        length: How to measure size.
+
+    Returns:
+        A ``SemanticSplitter``.
+
+    Raises:
+        ValueError: A setting is out of range.
+
+    Example:
+        ```python
+        from orqestra.knowledge import KnowledgeBase, split
+
+        kb = KnowledgeBase(
+            "talks",
+            embedder="openai:text-embedding-3-small",
+            split=split.semantic("openai:text-embedding-3-small"),
+        )
+        ```
     """
     return SemanticSplitter(embedder, threshold, amount, buffer, max_size, min_size, length)

@@ -76,7 +76,16 @@ def check_metadata(metadata: Mapping[str, Any] | None, *, where: str = "metadata
 
 
 def document_key(document: Document) -> str:
-    """What identifies a document: its ``id``, else its ``source``, else its text (so equal notes are stored once)."""
+    """The string that identifies a document.
+
+    Its ``id`` if set, else its ``source``, else a hash of its text, so identical notes are stored once.
+
+    Args:
+        document: The document.
+
+    Returns:
+        ``"key:..."`` or ``"text:..."``.
+    """
     if document.id or document.source:
         return f"key:{document.id or document.source}"
 
@@ -84,20 +93,49 @@ def document_key(document: Document) -> str:
 
 
 def document_id(key: str, *, tenant: str | None = None) -> str:
-    """The stored id of a document: a UUID from its key and the tenant, so two tenants adding the same file never
-    share or overwrite each other's chunks. ``key`` is a ``document_key`` or the id or source you gave."""
+    """The id a document is stored under.
+
+    A UUID derived from the key and the tenant, so the same input always gives the same id and two tenants
+    adding the same file never share or overwrite each other's chunks.
+
+    Args:
+        key: A ``document_key``, or the id or source you gave the document.
+        tenant: The owning tenant, if any.
+
+    Returns:
+        The id as a string.
+    """
     basis = key if key.startswith(("key:", "text:")) else f"key:{key}"
 
     return str(uuid.uuid5(_NAMESPACE, f"{tenant or ''}|{basis}"))
 
 
 def chunk_id(document: str, index: int) -> str:
-    """The id of chunk ``index`` of a document: a UUID, which every vector store accepts (Qdrant needs one)."""
+    """The id of one chunk of a document, a UUID, which every vector store accepts.
+
+    Args:
+        document: The document's stored id.
+        index: The chunk's position in the document, from 0.
+
+    Returns:
+        The id as a string.
+    """
     return str(uuid.uuid5(_NAMESPACE, f"{document}#{index}"))
 
 
 def content_hash(text: str, metadata: Mapping[str, Any], splitter: str) -> str:
-    """Changes when the text, the metadata or the way it is split changes: then the document is indexed again."""
+    """A short hash that changes when a document needs indexing again.
+
+    It covers the text, the metadata and the splitter, so changing any of them re-indexes the document.
+
+    Args:
+        text: The document's text.
+        metadata: Its metadata.
+        splitter: The splitter's name, including its settings.
+
+    Returns:
+        32 hexadecimal characters.
+    """
     payload = json.dumps(
         {"text": text, "metadata": dict(sorted(metadata.items())), "split": splitter}, sort_keys=True, default=str
     )
@@ -107,16 +145,31 @@ def content_hash(text: str, metadata: Mapping[str, Any], splitter: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Document:
-    """One source text.
+    """One source text to put in a knowledge base.
+
+    A file, a page of a PDF, a web page or a note. You can build documents yourself, or let
+    ``KnowledgeBase.add`` and the loaders build them from paths and addresses.
 
     Attributes:
         text: The text.
-        source: Where it came from: a path, a web address, or a name you choose. Shown in citations.
-        id: What identifies it; leave empty to use ``source`` (or the text when there is no source). Adding a document
-            with the same id again replaces the old one if anything changed, and does nothing if it did not.
-            Loaders set it for parts of one file (``"report.pdf#page=3"``).
+        source: Where it came from: a path, a web address or a name you choose. Shown in citations.
+        id: What identifies it. Leave empty to use ``source``, or the text when there is no source. Adding a
+            document with the same id again replaces the old one if anything changed.
         title: A title for citations.
-        metadata: Your labels (``{"lang": "yo", "year": 2024}``), stored on every chunk and usable in filters.
+        metadata: Your labels, stored on every chunk and usable in filters. Values must be ``str``, ``int``,
+            ``float`` or ``bool``.
+
+    Raises:
+        TypeError: ``text`` is not a string, or a metadata value has an unsupported type.
+        ValueError: A metadata key is not allowed.
+
+    Example:
+        ```python
+        from orqestra.knowledge import Document
+
+        note = Document("Delivery in Lagos takes 2 days.", source="delivery.md", metadata={"city": "Lagos"})
+        kb.add(note)
+        ```
     """
 
     text: str
@@ -134,10 +187,21 @@ class Document:
 
 @dataclass(frozen=True, slots=True)
 class Chunk:
-    """A piece of a document, as stored.
+    """A piece of a document, as stored in the vector store.
 
-    ``start`` and ``end`` are character positions in the document's text, so ``document.text[start:end]`` is this
-    chunk's text (before surrounding whitespace was trimmed).
+    ``start`` and ``end`` are character positions in the document's text, so ``document.text[start:end]`` is
+    this chunk's text before surrounding whitespace was trimmed.
+
+    Attributes:
+        id: The chunk's id.
+        text: The chunk's text.
+        document_id: The id of the document it came from.
+        source: The document's source.
+        index: The chunk's position in the document, from 0.
+        start: Where the chunk starts in the document's text.
+        end: Where it ends.
+        title: The document's title, if any.
+        metadata: The document's labels, plus ``section`` or ``page`` when known.
     """
 
     id: str
@@ -152,20 +216,27 @@ class Chunk:
 
     @property
     def section(self) -> str | None:
-        """The heading path the chunk sits under (``"Refunds > Damaged items"``), when split by heading."""
+        """The heading path the chunk sits under, such as ``"Refunds > Damaged items"``, when split by heading."""
         value = self.metadata.get("section")
 
         return value if isinstance(value, str) else None
 
     @property
     def page(self) -> int | None:
-        """The page number, when the loader recorded one (PDFs do)."""
+        """The page number counted from 0, when the loader recorded one (the PDF loader does), else None."""
         value = self.metadata.get("page")
 
         return value if isinstance(value, int) and not isinstance(value, bool) else None
 
     def to_payload(self, *, content_hash: str = "") -> dict[str, Scalar]:
-        """The metadata stored in the vector store: your keys plus Orqestra's (``_document``, ``_source`` ...)."""
+        """Build the metadata stored beside the vector.
+
+        Args:
+            content_hash: The document's hash, used to detect changes.
+
+        Returns:
+            Your keys plus Orqestra's own, which start with ``_``.
+        """
         payload: dict[str, Scalar] = dict(self.metadata)
         payload.update(
             {
@@ -187,7 +258,16 @@ class Chunk:
 
     @classmethod
     def from_payload(cls, id: str, text: str, payload: Mapping[str, Any]) -> Chunk:
-        """Rebuild a chunk from what a store returned."""
+        """Rebuild a chunk from what a store returned.
+
+        Args:
+            id: The record's id.
+            text: The record's text.
+            payload: The record's metadata, as written by ``to_payload``.
+
+        Returns:
+            The ``Chunk``.
+        """
 
         def number(key: str) -> int:
             value = payload.get(RESERVED[key])
@@ -212,15 +292,22 @@ class Chunk:
 
 @dataclass(frozen=True, slots=True)
 class Hit:
-    """One search result.
+    """One search result: a chunk and how well it matched.
 
     Attributes:
         chunk: The text found and where it came from.
-        score: Higher is better. Its scale depends on the mode: cosine similarity for dense search, BM25 for keyword
-            search, the fused rank score for hybrid search. Compare scores within one search, not across modes.
+        score: Higher is better. The scale depends on the mode (cosine similarity for dense search, BM25 for
+            keyword search, a fused rank score for hybrid), so compare scores only within one search.
         rank: 1 for the best hit.
-        scores: Every score behind the result (``{"dense": 0.82, "keyword": 4.1, "fused": 0.032}``).
-        vector: The chunk's vector, when it was asked for.
+        scores: Every score behind the result, such as ``{"dense": 0.82, "keyword": 4.1, "fused": 0.032}``.
+        vector: The chunk's vector, when it was requested.
+
+    Example:
+        ```python
+        hit = kb.search("returns")[0]
+        print(hit.rank, hit.source, hit.scores)
+        print(hit.text)
+        ```
     """
 
     chunk: Chunk
@@ -231,22 +318,31 @@ class Hit:
 
     @property
     def text(self) -> str:
+        """The chunk's text."""
         return self.chunk.text
 
     @property
     def source(self) -> str:
+        """Where the chunk came from."""
         return self.chunk.source
 
     @property
     def id(self) -> str:
+        """The chunk's id."""
         return self.chunk.id
 
     @property
     def metadata(self) -> Mapping[str, Scalar]:
+        """The chunk's labels."""
         return self.chunk.metadata
 
     def citation(self) -> Citation:
-        """A citation for this hit: title, address (when the source is a web address), the text, its position."""
+        """A citation pointing back to this hit's source.
+
+        Returns:
+            A ``Citation`` with the title, the address (when the source is a web address), the cited text, its
+            character positions, and the chunk, document, page and section identifiers.
+        """
         source = self.chunk.source
         is_url = source.startswith(("http://", "https://"))
 
@@ -259,7 +355,7 @@ class Hit:
             provider_data={
                 "chunk_id": self.chunk.id,
                 "document_id": self.chunk.document_id,
-                **({"page": self.chunk.page} if self.chunk.page else {}),
+                **({"page": self.chunk.page} if self.chunk.page is not None else {}),
                 **({"section": self.chunk.section} if self.chunk.section else {}),
             },
         )
@@ -271,20 +367,35 @@ class Hit:
 
 
 def format_hits(hits: Iterable[Hit], *, max_chars: int | None = None, separator: str = "\n\n") -> str:
-    """Search hits as numbered passages for a prompt, so the model can cite them as [1], [2]::
+    """Turn search hits into numbered passages for a prompt, so the model can cite them as [1], [2].
+
+    Each passage is labelled with the document's title (else its file name), then its section and page when
+    known::
 
         [1] Mixed Precision Training, page 3
         <the passage>
 
-    The label is the document's title (else its source), then its section and page when known. ``max_chars`` cuts
-    each passage. Use it in a chain: ``retriever >> fn(format_hits)``.
+    Args:
+        hits: The hits, in the order to number them.
+        max_chars: Cut each passage to this many characters.
+        separator: What goes between passages.
+
+    Returns:
+        One string.
+
+    Example:
+        ```python
+        from orqestra.knowledge import format_hits
+
+        context = format_hits(kb.search("refunds", k=3), max_chars=800)
+        ```
     """
     blocks = []
 
     for number, hit in enumerate(hits, start=1):
         chunk = hit.chunk
         label = chunk.title or chunk.source.rsplit("/", 1)[-1] or chunk.source
-        details = [label, *([chunk.section] if chunk.section else []), *([f"page {chunk.page}"] if chunk.page else [])]
+        details = [label, *([chunk.section] if chunk.section else []), *([f"page {chunk.page + 1}"] if chunk.page is not None else [])]  # people count from 1
         text = chunk.text if max_chars is None or len(chunk.text) <= max_chars else chunk.text[:max_chars].rstrip() + " ..."
         blocks.append(f"[{number}] {', '.join(details)}\n{text.strip()}")
 

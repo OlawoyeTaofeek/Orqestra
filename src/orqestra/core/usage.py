@@ -86,12 +86,44 @@ def _detail(raw: Mapping[str, Any], *names: str) -> Mapping[str, Any]:
 
 
 class Usage(OrqestraModel):
-    """Normalised token usage for one request (or a sum of several).
+    """The tokens one call used and what they cost, the same for every provider.
 
-    Add usages with ``+`` or ``Usage.sum(...)``. ``cost_usd`` is ``None`` when
-    the price is unknown; adding a known cost to an unknown one keeps the known
-    part, so a total never silently becomes ``None`` because one model is
-    unpriced.
+    Every ``ChatResponse`` has one (``answer.usage``), and so do agent and tool-loop results, where it is the
+    sum of every call. Each provider reports usage differently; Orqestra turns it into these fields and works
+    out the cost from them.
+
+    **A cost is never a guess.** ``cost_usd`` is exact, or an upper bound that ``price_note`` says is one, or
+    ``None`` when a rate is unknown, with ``price_note`` saying why. It is never a made-up ``0``.
+
+    Add usages with ``+`` or ``Usage.sum(...)``. When one part's cost is unknown, the sum keeps the known part,
+    so a total never silently becomes ``None`` because one model is unpriced; ``price_note`` keeps the notes
+    of every part.
+
+    Attributes:
+        input_tokens: Tokens in the prompt, cached ones included.
+        output_tokens: Tokens in the answer, reasoning included.
+        total_tokens: ``input_tokens + output_tokens``.
+        cached_input_tokens: Input tokens read from the provider's prompt cache (billed at a lower rate).
+        cache_write_tokens: Input tokens written to the prompt cache.
+        reasoning_tokens: Output tokens spent on reasoning.
+        input_audio_tokens: Input tokens that were audio.
+        output_audio_tokens: Output tokens that were audio.
+        cost_usd: The cost in dollars, or ``None`` when it is unknown.
+        price_source: Where the price came from (see below).
+        price_checked_on: The date that price was checked.
+        price_note: Why the cost is unknown or only an upper bound.
+        provider_data: The provider's own usage fields, as it sent them.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        answer = oq.LLM("openai:gpt-4o-mini").chat("Hello!")
+        usage = answer.usage
+
+        print(usage.input_tokens, usage.output_tokens, usage.cost_usd)
+        print(usage.price_source, usage.price_checked_on)   # for example: litellm 2026-11-20
+        ```
     """
 
     input_tokens: int = Field(default=0, ge=0)

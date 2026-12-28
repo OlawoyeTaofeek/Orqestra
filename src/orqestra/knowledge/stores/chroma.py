@@ -201,6 +201,7 @@ class ChromaStore:
         cloud_limits: bool = False,
         _make_client: Callable[[], Any] | None = None,
     ) -> None:
+        """Set up the store. The client is made on first use. See the class documentation for the arguments."""
         chromadb = _chromadb()
 
         if keyword not in ("native", None):
@@ -429,6 +430,21 @@ class ChromaStore:
     async def create_collection(
         self, name: str, *, dimension: int, metric: Metric = "cosine", metadata: Mapping[str, str] | None = None
     ) -> CollectionInfo:
+        """Create the collection, or return it when it exists with the same dimension and metric.
+
+        Args:
+            name: The collection's name.
+            dimension: The length of every vector.
+            metric: ``"cosine"``, ``"dot"`` or ``"euclidean"``.
+            metadata: Settings to record with it, such as the embedding model's name.
+
+        Returns:
+            The collection's settings.
+
+        Raises:
+            EmbeddingMismatchError: It exists with another dimension or metric.
+            KnowledgeError: The store does not support the metric.
+        """
         check_collection_name(name)
         check_metric(metric, self)
         existing = await self._run("get_collection", self._open, name)
@@ -475,11 +491,20 @@ class ChromaStore:
         return info
 
     async def get_collection(self, name: str) -> CollectionInfo | None:
+        """The collection's settings.
+
+        Args:
+            name: The collection's name.
+
+        Returns:
+            The settings, or None when there is no such collection.
+        """
         collection = await self._run("get_collection", self._open, name)
 
         return self._info_of(collection) if collection is not None else None
 
     async def list_collections(self) -> list[str]:
+        """The names of the collections in this store."""
         names: list[str] = []
         offset = 0
 
@@ -493,6 +518,11 @@ class ChromaStore:
             offset += 100
 
     async def drop_collection(self, name: str) -> None:
+        """Delete the collection and everything in it. Nothing happens if it does not exist.
+
+        Args:
+            name: The collection's name.
+        """
         if await self._run("get_collection", self._open, name) is not None:
             await self._run("delete_collection", lambda: self.client.delete_collection(name))
 
@@ -533,6 +563,15 @@ class ChromaStore:
                 )
 
     async def upsert(self, collection: str, records: Sequence[VectorRecord]) -> None:
+        """Insert or replace records by id.
+
+        Args:
+            collection: The collection's name.
+            records: Records whose vectors have the collection's dimension.
+
+        Raises:
+            KnowledgeError: The collection does not exist, or a record has no id or a vector of the wrong size.
+        """
         if not records:
             return
 
@@ -591,6 +630,22 @@ class ChromaStore:
         filter: Filter | None = None,
         include_vectors: bool = False,
     ) -> list[Match]:
+        """The ``k`` records nearest to ``vector`` that pass ``filter``, best first.
+
+        Args:
+            collection: The collection's name.
+            vector: The query vector.
+            k: The most results.
+            filter: A filter built with ``F``.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The matches, higher scores first.
+
+        Raises:
+            KnowledgeError: The collection does not exist or the vector has the wrong size.
+            UnsupportedFilterError: The store cannot run the filter.
+        """
         self._check_k(k)
         check_filter(self, filter)
         where = _where(filter)
@@ -621,6 +676,21 @@ class ChromaStore:
         return sorted(matches, key=lambda match: (-match.score, match.record.id))
 
     async def keyword_search(self, collection: str, text: str, *, k: int, filter: Filter | None = None) -> list[Match]:
+        """The ``k`` records that best match the words of ``text``, best first.
+
+        Args:
+            collection: The collection's name.
+            text: The search words.
+            k: The most results.
+            filter: A filter built with ``F``.
+
+        Returns:
+            The matches.
+
+        Raises:
+            KnowledgeError: The collection does not exist, or this store does not rank keywords.
+            UnsupportedFilterError: The store cannot run the filter.
+        """
         self._check_k(k)
         check_filter(self, filter)
         where = _where(filter)
@@ -668,6 +738,18 @@ class ChromaStore:
         limit: int | None = None,
         include_vectors: bool = False,
     ) -> list[VectorRecord]:
+        """Read records by id, or every record that passes a filter.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids wanted. Missing ids are skipped.
+            filter: A filter built with ``F``.
+            limit: The most records to return.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The records.
+        """
         check_filter(self, filter)
         where = _where(filter)
         self._check_where(where)
@@ -714,6 +796,16 @@ class ChromaStore:
         return sorted(records, key=lambda r: r.id)[: limit if limit is not None else None]
 
     async def delete(self, collection: str, ids: Sequence[str] | None = None, *, filter: Filter | None = None) -> None:
+        """Delete records by id or by filter. When both are given, only listed ids that pass the filter are deleted.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids to delete.
+            filter: Delete what passes this filter.
+
+        Raises:
+            ValueError: Neither ``ids`` nor ``filter`` was given.
+        """
         if ids is None and filter is None:
             raise ValueError("delete() needs ids or a filter; to remove everything, drop the collection.")
 
@@ -736,6 +828,15 @@ class ChromaStore:
             await self._run("delete", lambda batch=batch: target.delete(ids=batch, where=where))
 
     async def count(self, collection: str, *, filter: Filter | None = None) -> int:
+        """Count records.
+
+        Args:
+            collection: The collection's name.
+            filter: Count only what passes this filter.
+
+        Returns:
+            The number of records.
+        """
         check_filter(self, filter)
         where = _where(filter)
         self._check_where(where)
@@ -755,7 +856,8 @@ class ChromaStore:
                 return total
 
     async def close(self) -> None:
-        return None  # Chroma's clients hold no connection that needs closing
+        """Release connections and files. Safe to call twice."""
+        return None  # noqa: RET501  # Chroma's clients hold no connection that needs closing
 
     def __repr__(self) -> str:
         return f"ChromaStore({self.where}, keyword={self.keyword!r})"

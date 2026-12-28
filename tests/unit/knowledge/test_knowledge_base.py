@@ -465,7 +465,7 @@ def test_a_folder_loads_every_readable_kind_and_reports_the_rest(folder: Path) -
     assert [d.metadata["row"] for d in by_source["prices.csv"]] == [1, 2]
     assert [d.metadata["item"] for d in by_source["faq.json"]] == [1, 2]
     assert [d.text for d in by_source["log.jsonl"]] == ["event: sale", "event: refund"]
-    assert [(d.metadata["page"], d.text) for d in by_source["manual.pdf"]] == [(1, "Page one text"), (2, "Page two text")]
+    assert [(d.metadata["page"], d.text) for d in by_source["manual.pdf"]] == [(0, "Page one text"), (1, "Page two text")]
     assert len({d.id for d in by_source["manual.pdf"]}) == 2  # pages are separate documents
 
     assert len(skipped) == 2
@@ -480,8 +480,8 @@ async def test_adding_a_folder_reports_skipped_files_and_cites_pages(folder: Pat
 
     assert result.documents == 11 and len(result.skipped) == 2
     [hit] = await base.asearch("Page two text", mode="keyword", k=1)
-    assert hit.chunk.page == 2 and hit.metadata["team"] == "support"
-    assert hit.citation().provider_data["page"] == 2
+    assert hit.chunk.page == 1 and hit.metadata["team"] == "support"
+    assert hit.citation().provider_data["page"] == 1
 
 
 def test_a_single_unreadable_file_raises_with_the_reason(tmp_path: Path) -> None:
@@ -525,7 +525,7 @@ async def test_web_pages_load_through_the_safe_client() -> None:
     [hit] = await base.asearch("refunds", k=1)
     assert result.documents == 1 and hit.source == "https://shop.example/faq" and hit.chunk.title == "FAQ"
     assert hit.citation().url == "https://shop.example/faq"
-    assert [(d.text, d.metadata["page"]) for d in pages] == [("Guide page", 1)]
+    assert [(d.text, d.metadata["page"]) for d in pages] == [("Guide page", 0)]
     assert (pages[0].metadata["source"], pages[0].metadata["loaded_from"]) == ("https://shop.example/guide.pdf", "web")
 
 
@@ -671,10 +671,10 @@ def test_pdf_metadata_matches_what_the_pdf_says(tmp_path: Path) -> None:
     assert dict(first.metadata) == {
         "title": "Field Guide", "author": "Ada Obi", "keywords": "lagos, markets",  # the empty subject is left out
         "creationdate": "2024-01-15T09:30:00+01:00", "producer": first.metadata["producer"],
-        "total_pages": 2, "page": 1, "page_label": "i",
+        "total_pages": 2, "page": 0, "page_label": "i",
         "source": (tmp_path / "guide.pdf").as_posix(), "loaded_from": "file",
     }
-    assert (second.metadata["page"], second.metadata["page_label"]) == (2, "1")
+    assert (second.metadata["page"], second.metadata["page_label"]) == (1, "1")
 
 
 def test_load_pdf_single_mode_and_bytes() -> None:

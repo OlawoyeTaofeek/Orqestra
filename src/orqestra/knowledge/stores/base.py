@@ -51,7 +51,14 @@ METRICS: frozenset[str] = frozenset({"cosine", "dot", "euclidean"})
 
 @dataclass(frozen=True, slots=True)
 class VectorRecord:
-    """One stored item. ``vector`` is ``None`` when a read did not ask for vectors."""
+    """One item in a vector store.
+
+    Attributes:
+        id: A unique string.
+        vector: The embedding, or None when a read did not ask for vectors.
+        text: The text the vector stands for.
+        metadata: Flat labels used by filters.
+    """
 
     id: str
     vector: Sequence[float] | None
@@ -61,7 +68,12 @@ class VectorRecord:
 
 @dataclass(frozen=True, slots=True)
 class Match:
-    """A record found by a search, and its score (higher is better)."""
+    """A record found by a search.
+
+    Attributes:
+        record: The record.
+        score: Higher is better, on the shared scale described in the module documentation.
+    """
 
     record: VectorRecord
     score: float
@@ -69,7 +81,14 @@ class Match:
 
 @dataclass(frozen=True, slots=True)
 class CollectionInfo:
-    """A collection's fixed settings. ``metadata`` is what the creator recorded (the embedding model's name)."""
+    """A collection's settings, fixed when it was created.
+
+    Attributes:
+        name: The collection's name.
+        dimension: The length of every vector in it.
+        metric: ``"cosine"``, ``"dot"`` or ``"euclidean"``.
+        metadata: What the creator recorded, such as the embedding model's name.
+    """
 
     name: str
     dimension: int
@@ -98,7 +117,27 @@ class StoreCapabilities:
 
 @runtime_checkable
 class VectorStore(Protocol):
-    """A vector database, seen the same way whatever it is. Every method is async; ids are strings."""
+    """The interface to a vector database, the same whichever database is behind it.
+
+    Implement this protocol to plug a new database into ``KnowledgeBase``. You do not need to subclass it: any
+    class with these attributes and methods works. Every method is async and ids are strings. Check your
+    implementation with ``orqestra.knowledge.testing.check_vector_store``.
+
+    Attributes:
+        name: A short name such as ``"sqlite"`` or ``"qdrant"``, used in errors and traces.
+        capabilities: What this store can do. Anything outside it is refused before a call is made.
+
+    Example:
+        ```python
+        from orqestra.knowledge.stores import MemoryStore, VectorRecord
+
+        store = MemoryStore()
+        await store.create_collection("notes", dimension=2)
+        await store.upsert("notes", [VectorRecord("a", [1.0, 0.0], "east"), VectorRecord("b", [0.0, 1.0], "north")])
+        best = await store.search("notes", [0.9, 0.1], k=1)
+        best[0].record.text                 # 'east'
+        ```
+    """
 
     #: Short name ("sqlite", "qdrant" ...), used in errors and traces.
     name: str
@@ -117,7 +156,9 @@ class VectorStore(Protocol):
         """The collection's settings, or ``None`` if there is no such collection."""
         ...
 
-    async def list_collections(self) -> list[str]: ...
+    async def list_collections(self) -> list[str]:
+        """The names of the collections in this store."""
+        ...
 
     async def drop_collection(self, name: str) -> None:
         """Delete the collection and everything in it. Nothing happens if it does not exist."""
@@ -160,7 +201,9 @@ class VectorStore(Protocol):
         """Delete records by id, or every record that passes ``filter``. Give one of the two."""
         ...
 
-    async def count(self, collection: str, *, filter: Filter | None = None) -> int: ...
+    async def count(self, collection: str, *, filter: Filter | None = None) -> int:
+        """The number of records in ``collection`` that pass ``filter`` (all of them when it is None)."""
+        ...
 
     async def close(self) -> None:
         """Release connections and files. Safe to call twice."""
@@ -191,7 +234,15 @@ def check_collection_name(name: str) -> str:
 
 
 def check_filter(store: VectorStore, node: Filter | None) -> None:
-    """Refuse a filter the store cannot run, before any call."""
+    """Refuse a filter the store cannot run, before any call is made.
+
+    Args:
+        store: The store that would run the filter.
+        node: The filter, or None.
+
+    Raises:
+        UnsupportedFilterError: ``node`` is not a ``Filter``, or uses an operator the store does not support.
+    """
     if node is None:
         return
 
@@ -211,7 +262,16 @@ def check_filter(store: VectorStore, node: Filter | None) -> None:
 
 
 def check_records(info: CollectionInfo, records: Sequence[VectorRecord], *, store: str) -> None:
-    """Every record has a vector of the collection's size, and an id."""
+    """Check that every record has an id and a vector of the collection's size. Store authors call this in ``upsert``.
+
+    Args:
+        info: The collection's settings.
+        records: The records about to be written.
+        store: The store's name, for the error.
+
+    Raises:
+        KnowledgeError: A record has no id, no vector, or a vector of the wrong size.
+    """
     for record in records:
         if not record.id:
             raise KnowledgeError("Every record needs an id.", knowledge=info.name, store=store)
@@ -227,18 +287,53 @@ def check_records(info: CollectionInfo, records: Sequence[VectorRecord], *, stor
 
 
 def check_metric(metric: str, store: VectorStore) -> None:
+    """Refuse a distance metric the store does not support.
+
+    Args:
+        metric: The requested metric.
+        store: The store.
+
+    Raises:
+        KnowledgeError: The metric is not in ``store.capabilities.metrics``.
+    """
     if metric not in store.capabilities.metrics:
         raise KnowledgeError(f"The {store.name} store does not support the {metric!r} metric. Use one of {sorted(store.capabilities.metrics)}.", store=store.name)
 
 
 def check_k(k: int) -> None:
+    """Check that ``k`` is a whole number of at least 1.
+
+    Args:
+        k: The number of results asked for.
+
+    Raises:
+        ValueError: It is not.
+    """
     if not isinstance(k, int) or isinstance(k, bool) or k < 1:
         raise ValueError(f"k must be a whole number of at least 1, not {k!r}.")
 
 
 # ------------------------------------------------------------------ the math, for stores that compute it themselves
 def score(metric: Metric, left: Sequence[float], right: Sequence[float]) -> float:
-    """``left`` against ``right`` on the shared scale (higher is better). A zero vector scores 0 for cosine."""
+    """Score one vector against another on the shared scale, where higher is better.
+
+    For stores that do the arithmetic themselves. A zero vector scores 0 under cosine.
+
+    Args:
+        metric: ``"cosine"``, ``"dot"`` or ``"euclidean"``.
+        left: One vector.
+        right: The other, of the same length.
+
+    Returns:
+        The score.
+
+    Example:
+        ```python
+        from orqestra.knowledge.stores.base import score
+
+        score("euclidean", [0.0, 0.0], [3.0, 4.0])     # -5.0
+        ```
+    """
     if metric == "euclidean":
         return -math.sqrt(sum((a - b) * (a - b) for a, b in zip(left, right, strict=True)))
 
@@ -253,7 +348,16 @@ def score(metric: Metric, left: Sequence[float], right: Sequence[float]) -> floa
 
 
 def scores_many(metric: Metric, query: Sequence[float], vectors: Sequence[Sequence[float]]) -> list[float]:
-    """``score`` for many vectors at once, with numpy when it is installed."""
+    """``score`` for many vectors at once, using numpy when it is installed.
+
+    Args:
+        metric: ``"cosine"``, ``"dot"`` or ``"euclidean"``.
+        query: The vector to compare against.
+        vectors: The vectors to score.
+
+    Returns:
+        One score per vector, in order.
+    """
     if not vectors:
         return []
 

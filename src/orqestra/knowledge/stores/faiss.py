@@ -65,16 +65,36 @@ class _Collection:
 
 
 class FaissStore:
-    """A vector store on FAISS.
+    """A vector store on FAISS. Install with ``pip install "orqestra[faiss]"``.
+
+    Search is exact and fast, and the index lives in this process. It does not rank keywords; a knowledge base adds
+    its own keyword index for hybrid search (``keyword_index=``). With the cosine metric, vectors are stored
+    normalised to length 1.
 
     Args:
-        path: A folder to save to; each collection is two files there (``<name>.faiss`` and ``<name>.json``). Leave
-            out to keep everything in memory.
+        path: A folder to save to, with two files per collection. Leave out to keep everything in memory.
+
+    Raises:
+        ProviderNotInstalledError: FAISS or numpy is not installed.
+
+    Example:
+        ```python
+        from orqestra.knowledge import KnowledgeBase
+        from orqestra.knowledge.stores import FaissStore, SQLiteStore
+
+        kb = KnowledgeBase(
+            "shop-docs",
+            embedder="openai:text-embedding-3-small",
+            store=FaissStore(path="./faiss-index"),
+            keyword_index=SQLiteStore("./keywords.db"),
+        )
+        ```
     """
 
     name = "faiss"
 
     def __init__(self, path: str | os.PathLike[str] | None = None) -> None:
+        """Create the store, loading any collections saved in ``path``."""
         self._faiss, self._np = _libraries()
         self.path = Path(path) if path is not None else None
         self._collections: dict[str, _Collection] = {}
@@ -165,6 +185,21 @@ class FaissStore:
     async def create_collection(
         self, name: str, *, dimension: int, metric: Metric = "cosine", metadata: Mapping[str, str] | None = None
     ) -> CollectionInfo:
+        """Create the collection, or return it when it exists with the same dimension and metric.
+
+        Args:
+            name: The collection's name.
+            dimension: The length of every vector.
+            metric: ``"cosine"``, ``"dot"`` or ``"euclidean"``.
+            metadata: Settings to record with it, such as the embedding model's name.
+
+        Returns:
+            The collection's settings.
+
+        Raises:
+            EmbeddingMismatchError: It exists with another dimension or metric.
+            KnowledgeError: The store does not support the metric.
+        """
         check_collection_name(name)
         check_metric(metric, self)
 
@@ -191,14 +226,28 @@ class FaissStore:
             return info
 
     async def get_collection(self, name: str) -> CollectionInfo | None:
+        """The collection's settings.
+
+        Args:
+            name: The collection's name.
+
+        Returns:
+            The settings, or None when there is no such collection.
+        """
         found = self._collections.get(name)
 
         return found.info if found else None
 
     async def list_collections(self) -> list[str]:
+        """The names of the collections in this store."""
         return sorted(self._collections)
 
     async def drop_collection(self, name: str) -> None:
+        """Delete the collection and everything in it. Nothing happens if it does not exist.
+
+        Args:
+            name: The collection's name.
+        """
         with self._lock:
             self._collections.pop(name, None)
 
@@ -231,6 +280,15 @@ class FaissStore:
             self._save(collection)
 
     async def upsert(self, collection: str, records: Sequence[VectorRecord]) -> None:
+        """Insert or replace records by id.
+
+        Args:
+            collection: The collection's name.
+            records: Records whose vectors have the collection's dimension.
+
+        Raises:
+            KnowledgeError: The collection does not exist, or a record has no id or a vector of the wrong size.
+        """
         if not records:
             return
 
@@ -273,6 +331,22 @@ class FaissStore:
         filter: Filter | None = None,
         include_vectors: bool = False,
     ) -> list[Match]:
+        """The ``k`` records nearest to ``vector`` that pass ``filter``, best first.
+
+        Args:
+            collection: The collection's name.
+            vector: The query vector.
+            k: The most results.
+            filter: A filter built with ``F``.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The matches, higher scores first.
+
+        Raises:
+            KnowledgeError: The collection does not exist or the vector has the wrong size.
+            UnsupportedFilterError: The store cannot run the filter.
+        """
         check_k(k)
         check_filter(self, filter)
         target = self._get(collection)
@@ -283,6 +357,11 @@ class FaissStore:
         return await asyncio.to_thread(self._search, target, list(vector), k, filter, include_vectors)
 
     async def keyword_search(self, collection: str, text: str, *, k: int, filter: Filter | None = None) -> list[Match]:
+        """Not offered by FAISS. A knowledge base ranks keywords with its ``keyword_index`` instead.
+
+        Raises:
+            KnowledgeError: Always.
+        """
         raise KnowledgeError(
             "The FAISS store does not rank by keywords. A knowledge base adds its own keyword index for keyword and hybrid search.",
             knowledge=collection,
@@ -298,6 +377,18 @@ class FaissStore:
         limit: int | None = None,
         include_vectors: bool = False,
     ) -> list[VectorRecord]:
+        """Read records by id, or every record that passes a filter.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids wanted. Missing ids are skipped.
+            filter: A filter built with ``F``.
+            limit: The most records to return.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The records.
+        """
         check_filter(self, filter)
         target = self._get(collection)
 
@@ -334,6 +425,16 @@ class FaissStore:
             self._save(collection)
 
     async def delete(self, collection: str, ids: Sequence[str] | None = None, *, filter: Filter | None = None) -> None:
+        """Delete records by id or by filter. When both are given, only listed ids that pass the filter are deleted.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids to delete.
+            filter: Delete what passes this filter.
+
+        Raises:
+            ValueError: Neither ``ids`` nor ``filter`` was given.
+        """
         if ids is None and filter is None:
             raise ValueError("delete() needs ids or a filter; to remove everything, drop the collection.")
 
@@ -341,6 +442,15 @@ class FaissStore:
         await asyncio.to_thread(self._delete, self._get(collection), list(ids) if ids is not None else None, filter)
 
     async def count(self, collection: str, *, filter: Filter | None = None) -> int:
+        """Count records.
+
+        Args:
+            collection: The collection's name.
+            filter: Count only what passes this filter.
+
+        Returns:
+            The number of records.
+        """
         check_filter(self, filter)
         target = self._get(collection)
 
@@ -348,7 +458,8 @@ class FaissStore:
             return len(target.records) if filter is None else len(self._passing(target, filter))
 
     async def close(self) -> None:
-        return None
+        """Release connections and files. Safe to call twice."""
+        return None  # noqa: RET501
 
     def __repr__(self) -> str:
         return f"FaissStore(path={str(self.path)!r})" if self.path else "FaissStore(memory)"

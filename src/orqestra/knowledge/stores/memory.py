@@ -36,12 +36,24 @@ class _Collection:
 
 
 class MemoryStore:
-    """A vector store held in memory."""
+    """A vector store held in a Python dictionary, for tests, notebooks and short-lived indexes.
+
+    Search is exact, every filter is supported, and it ranks keywords with BM25, so hybrid search works. Nothing is
+    saved: the data is gone when the process ends.
+
+    Example:
+        ```python
+        from orqestra.knowledge import KnowledgeBase
+
+        kb = KnowledgeBase("scratch", embedder="openai:text-embedding-3-small", store="memory")
+        ```
+    """
 
     name = "memory"
     capabilities = StoreCapabilities(keyword=True, persistent=False)
 
     def __init__(self) -> None:
+        """Create an empty store."""
         self._collections: dict[str, _Collection] = {}
         self._lock = threading.Lock()
 
@@ -56,6 +68,21 @@ class MemoryStore:
     async def create_collection(
         self, name: str, *, dimension: int, metric: Metric = "cosine", metadata: Mapping[str, str] | None = None
     ) -> CollectionInfo:
+        """Create the collection, or return it when it exists with the same dimension and metric.
+
+        Args:
+            name: The collection's name.
+            dimension: The length of every vector.
+            metric: ``"cosine"``, ``"dot"`` or ``"euclidean"``.
+            metadata: Settings to record with it, such as the embedding model's name.
+
+        Returns:
+            The collection's settings.
+
+        Raises:
+            EmbeddingMismatchError: It exists with another dimension or metric.
+            KnowledgeError: The store does not support the metric.
+        """
         check_collection_name(name)
         check_metric(metric, self)
 
@@ -79,18 +106,41 @@ class MemoryStore:
             return info
 
     async def get_collection(self, name: str) -> CollectionInfo | None:
+        """The collection's settings.
+
+        Args:
+            name: The collection's name.
+
+        Returns:
+            The settings, or None when there is no such collection.
+        """
         found = self._collections.get(name)
 
         return found.info if found else None
 
     async def list_collections(self) -> list[str]:
+        """The names of the collections in this store."""
         return sorted(self._collections)
 
     async def drop_collection(self, name: str) -> None:
+        """Delete the collection and everything in it. Nothing happens if it does not exist.
+
+        Args:
+            name: The collection's name.
+        """
         with self._lock:
             self._collections.pop(name, None)
 
     async def upsert(self, collection: str, records: Sequence[VectorRecord]) -> None:
+        """Insert or replace records by id.
+
+        Args:
+            collection: The collection's name.
+            records: Records whose vectors have the collection's dimension.
+
+        Raises:
+            KnowledgeError: The collection does not exist, or a record has no id or a vector of the wrong size.
+        """
         target = self._get(collection)
         check_records(target.info, records, store=self.name)
 
@@ -117,6 +167,22 @@ class MemoryStore:
         filter: Filter | None = None,
         include_vectors: bool = False,
     ) -> list[Match]:
+        """The ``k`` records nearest to ``vector`` that pass ``filter``, best first.
+
+        Args:
+            collection: The collection's name.
+            vector: The query vector.
+            k: The most results.
+            filter: A filter built with ``F``.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The matches, higher scores first.
+
+        Raises:
+            KnowledgeError: The collection does not exist or the vector has the wrong size.
+            UnsupportedFilterError: The store cannot run the filter.
+        """
         check_k(k)
         info = self._get(collection).info
 
@@ -130,6 +196,21 @@ class MemoryStore:
         return [Match(self._shown(record, include_vectors), value) for record, value in best]
 
     async def keyword_search(self, collection: str, text: str, *, k: int, filter: Filter | None = None) -> list[Match]:
+        """The ``k`` records that best match the words of ``text``, best first.
+
+        Args:
+            collection: The collection's name.
+            text: The search words.
+            k: The most results.
+            filter: A filter built with ``F``.
+
+        Returns:
+            The matches.
+
+        Raises:
+            KnowledgeError: The collection does not exist, or this store does not rank keywords.
+            UnsupportedFilterError: The store cannot run the filter.
+        """
         check_k(k)
         candidates = {r.id: r for r in self._passing(collection, filter)}
         ranked = bm25(text, [(r.id, r.text) for r in candidates.values()], k=k)
@@ -145,6 +226,18 @@ class MemoryStore:
         limit: int | None = None,
         include_vectors: bool = False,
     ) -> list[VectorRecord]:
+        """Read records by id, or every record that passes a filter.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids wanted. Missing ids are skipped.
+            filter: A filter built with ``F``.
+            limit: The most records to return.
+            include_vectors: Also return each record's vector.
+
+        Returns:
+            The records.
+        """
         if ids is not None:
             target = self._get(collection)
 
@@ -158,6 +251,16 @@ class MemoryStore:
         return [self._shown(r, include_vectors) for r in (found[:limit] if limit is not None else found)]
 
     async def delete(self, collection: str, ids: Sequence[str] | None = None, *, filter: Filter | None = None) -> None:
+        """Delete records by id or by filter. When both are given, only listed ids that pass the filter are deleted.
+
+        Args:
+            collection: The collection's name.
+            ids: The ids to delete.
+            filter: Delete what passes this filter.
+
+        Raises:
+            ValueError: Neither ``ids`` nor ``filter`` was given.
+        """
         if ids is None and filter is None:
             raise ValueError("delete() needs ids or a filter; to remove everything, drop the collection.")
 
@@ -172,10 +275,20 @@ class MemoryStore:
                 target.records.pop(record_id, None)
 
     async def count(self, collection: str, *, filter: Filter | None = None) -> int:
+        """Count records.
+
+        Args:
+            collection: The collection's name.
+            filter: Count only what passes this filter.
+
+        Returns:
+            The number of records.
+        """
         return len(self._passing(collection, filter))
 
     async def close(self) -> None:
-        return None
+        """Release connections and files. Safe to call twice."""
+        return None  # noqa: RET501
 
     def __repr__(self) -> str:
         return f"MemoryStore(collections={len(self._collections)})"

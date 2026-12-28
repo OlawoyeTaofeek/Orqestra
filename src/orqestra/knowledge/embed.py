@@ -42,7 +42,12 @@ Purpose = Literal["document", "query"]
 
 @dataclass(frozen=True, slots=True)
 class Embedded:
-    """Vectors in input order, with what producing them used (``None`` when nothing was billed)."""
+    """The result of one embedding call.
+
+    Attributes:
+        vectors: One vector per input text, in input order.
+        usage: What the call used, or None when nothing was billed.
+    """
 
     vectors: list[list[float]]
     usage: Usage | None = None
@@ -50,31 +55,63 @@ class Embedded:
 
 @runtime_checkable
 class Embedder(Protocol):
-    """Turns texts into vectors. ``purpose`` lets a model treat questions and documents differently."""
+    """The interface for turning texts into vectors.
+
+    Any object with a ``name`` and this ``embed`` method works; you do not need to subclass it. ``purpose`` lets
+    a model treat questions and documents differently. For a plain function, ``FunctionEmbedder`` is simpler.
+    """
 
     @property
     def name(self) -> str:
         """The model's identity, recorded with each collection (include anything that changes the vectors)."""
         ...
 
-    async def embed(self, texts: Sequence[str], *, purpose: Purpose = "document") -> Embedded: ...
+    async def embed(self, texts: Sequence[str], *, purpose: Purpose = "document") -> Embedded:
+        """Embed a batch of texts.
+
+        Args:
+            texts: The texts.
+            purpose: ``"document"`` when indexing, ``"query"`` when searching.
+
+        Returns:
+            An ``Embedded`` with one vector per text, in order.
+        """
+        ...
 
 
 EmbedderLike = Embedder | str
 
 
 class ModelEmbedder:
-    """Embeddings from a provider model, by name (``"openai:text-embedding-3-small"``).
+    """Embeddings from a provider's model, chosen by name.
+
+    This is what you get when you pass a string as a knowledge base's ``embedder``; create it yourself to set
+    prefixes, dimensions or batch size. Texts are sent in batches, recent vectors are cached in memory so the
+    same text is not paid for twice, each call is charged to the run's budget, and no call is started once the
+    run is cancelled or out of budget.
 
     Args:
-        model: ``"provider:model"``. Providers that serve embeddings today: OpenAI, Mistral, Together, Fireworks,
-            Qwen, Ollama, Hugging Face.
+        model: ``"provider:model"``. OpenAI, Mistral, Together, Fireworks, Qwen, Ollama and Hugging Face serve
+            embeddings.
         dimensions: Ask for shorter vectors, where the model supports it (OpenAI's ``text-embedding-3`` models).
         batch_size: Texts per request.
-        query_prefix: Put before each question (some models want ``"search_query: "`` or ``"query: "``).
+        query_prefix: Put before each question. Some models expect ``"search_query: "`` or ``"query: "``.
         document_prefix: Put before each document chunk.
-        cache_size: Vectors kept in memory, so an unchanged text is not embedded (and paid for) again. 0 turns it off.
-        **options: Passed on each request (``timeout=``, ``provider_options=``).
+        cache_size: Vectors kept in memory. 0 turns the cache off.
+        **options: Passed on every request, such as ``timeout=`` or ``provider_options=``.
+
+    Raises:
+        ValueError: ``batch_size`` is less than 1.
+
+    Example:
+        ```python
+        from orqestra.knowledge import KnowledgeBase, ModelEmbedder
+
+        local = ModelEmbedder(
+            "ollama:nomic-embed-text", query_prefix="search_query: ", document_prefix="search_document: "
+        )
+        kb = KnowledgeBase("notes", embedder=local, store="memory")
+        ```
     """
 
     def __init__(
@@ -88,6 +125,7 @@ class ModelEmbedder:
         cache_size: int = 10_000,
         **options: Any,
     ) -> None:
+        """Create the embedder. See the class documentation for the arguments."""
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1.")
 
@@ -103,6 +141,7 @@ class ModelEmbedder:
 
     @property
     def name(self) -> str:
+        """The model's identity, including dimensions and prefixes, since they change the vectors."""
         parts = [self.model]
 
         if self.dimensions:
@@ -117,6 +156,19 @@ class ModelEmbedder:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     async def embed(self, texts: Sequence[str], *, purpose: Purpose = "document") -> Embedded:
+        """Embed texts, using the cache first and requesting only what is missing.
+
+        Args:
+            texts: The texts.
+            purpose: ``"document"`` or ``"query"``; decides which prefix is added.
+
+        Returns:
+            An ``Embedded``. Its ``usage`` is None when every vector came from the cache.
+
+        Raises:
+            BudgetExceededError: The run's budget is spent.
+            ProviderError: The provider rejected or failed the request.
+        """
         prefix = self.query_prefix if purpose == "query" else self.document_prefix
         prepared = [prefix + text for text in texts]
         vectors: list[list[float] | None] = [None] * len(prepared)
@@ -165,11 +217,27 @@ class ModelEmbedder:
 
 
 class FunctionEmbedder:
-    """Wrap your own function: ``(list[str]) -> list[list[float]]``, sync or async.
+    """An embedder made from your own function, ``(list[str]) -> list[list[float]]``, sync or async.
 
-    For local models, e.g. ``FunctionEmbedder(SentenceTransformer("BAAI/bge-small-en").encode, name="bge-small-en")``.
-    A sync function runs in a worker thread so it does not block the event loop. ``query_function`` embeds questions
-    when the model needs a different call for them.
+    Use it for local models. A sync function runs in a worker thread so it does not block the event loop. A
+    result with ``tolist()``, such as a numpy array, is accepted.
+
+    Args:
+        function: Embeds a list of texts.
+        name: The model's identity, recorded with the collection to catch a change of model.
+        query_function: A different call for questions, when the model needs one.
+
+    Raises:
+        ValueError: ``name`` is empty.
+
+    Example:
+        ```python
+        from sentence_transformers import SentenceTransformer
+        from orqestra.knowledge import FunctionEmbedder
+
+        model = SentenceTransformer("BAAI/bge-small-en")
+        embedder = FunctionEmbedder(model.encode, name="bge-small-en")
+        ```
     """
 
     def __init__(
@@ -179,6 +247,7 @@ class FunctionEmbedder:
         name: str,
         query_function: Callable[[list[str]], Any] | None = None,
     ) -> None:
+        """Wrap ``function``. See the class documentation for the arguments."""
         if not name:
             raise ValueError("FunctionEmbedder needs a name: it is recorded with the collection to catch model changes.")
 
@@ -188,9 +257,22 @@ class FunctionEmbedder:
 
     @property
     def name(self) -> str:
+        """The name you gave this embedder."""
         return self._name
 
     async def embed(self, texts: Sequence[str], *, purpose: Purpose = "document") -> Embedded:
+        """Embed texts with your function.
+
+        Args:
+            texts: The texts.
+            purpose: ``"query"`` uses ``query_function`` when one was given.
+
+        Returns:
+            An ``Embedded`` with no usage.
+
+        Raises:
+            ValueError: The function returned a different number of vectors than texts.
+        """
         function = self._query_function if purpose == "query" and self._query_function else self._function
 
         if asyncio.iscoroutinefunction(function):
@@ -213,14 +295,30 @@ _WORD = re.compile(r"\w+", re.UNICODE)
 
 
 class HashingEmbedder:
-    """Offline, free, deterministic vectors from the words in a text (the hashing trick).
+    """Offline, free, repeatable vectors made from the words in a text (the hashing trick).
 
-    Texts that share words get similar vectors, so search works for tests, demos and keyword-like lookups with no
-    model and no network. It does not understand meaning ("car" and "vehicle" are unrelated): use a real model for
-    real applications.
+    Texts that share words get similar vectors, so search works in tests, demos and keyword-like lookups with no
+    model and no network. It does not understand meaning ("car" and "vehicle" are unrelated), so use a real
+    model for real applications.
+
+    Args:
+        dimensions: The vector length, at least 8.
+
+    Raises:
+        ValueError: ``dimensions`` is less than 8.
+
+    Example:
+        ```python
+        from orqestra.knowledge import HashingEmbedder, KnowledgeBase
+
+        kb = KnowledgeBase("demo", embedder=HashingEmbedder(), store="memory")
+        kb.add_text("Delivery in Abuja takes three days.", source="delivery")
+        kb.search("Abuja delivery")[0].source          # 'delivery'
+        ```
     """
 
     def __init__(self, dimensions: int = 256) -> None:
+        """Create the embedder. See the class documentation."""
         if dimensions < 8:
             raise ValueError("dimensions must be at least 8.")
 
@@ -228,9 +326,18 @@ class HashingEmbedder:
 
     @property
     def name(self) -> str:
+        """``"hashing:<dimensions>"``."""
         return f"hashing:{self.dimensions}"
 
     def vector(self, text: str) -> list[float]:
+        """The vector for one text.
+
+        Args:
+            text: The text.
+
+        Returns:
+            A unit-length vector, or all zeros when the text has no words.
+        """
         vector = [0.0] * self.dimensions
 
         for word in _WORD.findall(text.lower()):
@@ -243,6 +350,15 @@ class HashingEmbedder:
         return [x / norm for x in vector] if norm else vector
 
     async def embed(self, texts: Sequence[str], *, purpose: Purpose = "document") -> Embedded:
+        """Embed texts. ``purpose`` makes no difference.
+
+        Args:
+            texts: The texts.
+            purpose: Ignored.
+
+        Returns:
+            An ``Embedded`` with no usage.
+        """
         return Embedded([self.vector(text) for text in texts])
 
     def __repr__(self) -> str:
@@ -250,7 +366,17 @@ class HashingEmbedder:
 
 
 def as_embedder(value: EmbedderLike) -> Embedder:
-    """An embedder from a model name or an embedder."""
+    """Turn a model name or an embedder into an embedder.
+
+    Args:
+        value: ``"provider:model"``, or an ``Embedder``, returned unchanged.
+
+    Returns:
+        An ``Embedder``.
+
+    Raises:
+        TypeError: ``value`` is neither.
+    """
     if isinstance(value, str):
         return ModelEmbedder(value)
 

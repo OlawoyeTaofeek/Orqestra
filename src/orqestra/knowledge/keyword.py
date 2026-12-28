@@ -23,13 +23,40 @@ _WORD = re.compile(r"\w+", re.UNICODE)
 
 
 def tokens(text: str) -> list[str]:
-    """Lowercase words, with Unicode normalised so the same letter typed two ways matches."""
+    """Split text into the words that keyword search matches.
+
+    Words are case-folded and Unicode-normalised, so the same letter typed two ways matches. Diacritics are kept
+    and there is no stemming.
+
+    Args:
+        text: Any text.
+
+    Returns:
+        The words, in order.
+
+    Example:
+        ```python
+        from orqestra.knowledge.keyword import tokens
+
+        tokens("Order ORD-1001, please!")     # ['order', 'ord', '1001', 'please']
+        ```
+    """
     return _WORD.findall(unicodedata.normalize("NFC", text).casefold())
 
 
 def bm25(query: str, documents: Sequence[tuple[str, str]], *, k: int, k1: float = 1.5, b: float = 0.75) -> list[tuple[str, float]]:
-    """The ``k`` best ``(id, score)`` pairs of ``documents`` (``(id, text)``) for ``query``. Texts with none of the
-    query's words are left out."""
+    """Rank texts against a query with BM25.
+
+    Args:
+        query: The search words.
+        documents: ``(id, text)`` pairs.
+        k: The most results to return.
+        k1: How quickly repeating a word stops adding to the score.
+        b: How strongly longer texts are penalised, from 0 to 1.
+
+    Returns:
+        Up to ``k`` ``(id, score)`` pairs, best first. Texts with none of the query's words are left out.
+    """
     wanted = set(tokens(query))
 
     if not wanted or not documents:
@@ -63,18 +90,33 @@ def bm25(query: str, documents: Sequence[tuple[str, str]], *, k: int, k1: float 
 
 
 def term_id(word: str) -> int:
-    """A fixed whole number (0 to 2**32 - 1) for ``word``: the index of its weight in a sparse vector. The same word
-    always gets the same number, in every process and on every machine."""
+    """A fixed number for a word, used as its position in a sparse vector.
+
+    The same word gets the same number in every process and on every machine.
+
+    Args:
+        word: The word.
+
+    Returns:
+        A whole number from 0 to 2**32 - 1.
+    """
     return int.from_bytes(hashlib.blake2b(word.encode("utf-8"), digest_size=4).digest(), "big")
 
 
 def sparse_document(text: str, *, k1: float = 1.2, b: float = 0.75, avg_len: float = 256.0) -> tuple[list[int], list[float]]:
-    """``text`` as a BM25 sparse vector: for each word, its term-frequency weight
-    ``tf * (k1 + 1) / (tf + k1 * (1 - b + b * length / avg_len))``.
+    """Turn a text into a BM25 sparse vector for a database that applies inverse document frequency itself.
 
-    A database that multiplies by the inverse document frequency itself (Qdrant's ``Modifier.IDF``, Chroma's
-    ``bm25=True`` sparse index) then ranks exactly by BM25, with the frequencies of the whole collection, kept up to
-    date by the database. ``avg_len`` is the expected number of words per chunk.
+    Each word gets the weight ``tf * (k1 + 1) / (tf + k1 * (1 - b + b * length / avg_len))``. Qdrant's IDF modifier
+    and Chroma's BM25 sparse index then rank by BM25 using the statistics of the whole collection.
+
+    Args:
+        text: The text.
+        k1: Term-frequency saturation.
+        b: Length normalisation, from 0 to 1.
+        avg_len: The expected number of words per chunk.
+
+    Returns:
+        ``(indices, values)``, both empty when the text has no words.
     """
     counts = Counter(term_id(word) for word in tokens(text))
     length = sum(counts.values())
@@ -89,17 +131,44 @@ def sparse_document(text: str, *, k1: float = 1.2, b: float = 0.75, avg_len: flo
 
 
 def sparse_query(text: str) -> tuple[list[int], list[float]]:
-    """``text`` as a BM25 query vector: weight 1 for each distinct word (the database adds the IDF)."""
+    """Turn a query into a BM25 sparse vector: weight 1 for each distinct word.
+
+    Args:
+        text: The query.
+
+    Returns:
+        ``(indices, values)``.
+    """
     indices = sorted({term_id(word) for word in tokens(text)})
 
     return indices, [1.0] * len(indices)
 
 
 def reciprocal_rank_fusion(rankings: Iterable[Sequence[str]], *, weights: Sequence[float] | None = None, constant: int = 60) -> list[tuple[str, float]]:
-    """Merge ranked id lists: each id scores ``weight / (constant + rank)`` in every list it is in. Best first.
+    """Merge several ranked lists of ids into one.
 
-    Rank fusion needs no score calibration between methods (cosine and BM25 are on different scales), which is why
-    it is the standard way to combine them.
+    Each id scores ``weight / (constant + rank)`` in every list it appears in. Because only ranks are used, it can
+    combine methods whose scores are on different scales, such as cosine similarity and BM25. Hybrid search uses
+    this.
+
+    Args:
+        rankings: Lists of ids, each best first.
+        weights: One weight per list. All 1 by default.
+        constant: Larger values make the difference between top ranks smaller.
+
+    Returns:
+        ``(id, score)`` pairs, best first.
+
+    Raises:
+        ValueError: The number of weights does not match the number of lists.
+
+    Example:
+        ```python
+        from orqestra.knowledge.keyword import reciprocal_rank_fusion
+
+        best = reciprocal_rank_fusion([["a", "b", "c"], ["b", "c"]])
+        best[0][0]                            # 'b'
+        ```
     """
     lists = list(rankings)
     weights = list(weights) if weights is not None else [1.0] * len(lists)

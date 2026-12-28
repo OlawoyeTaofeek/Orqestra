@@ -268,7 +268,21 @@ class StreamStart(_StreamModel):
 
 
 class TextDelta(_StreamModel):
-    """A piece of the reply text."""
+    """A piece of the reply text, as it arrives in a stream.
+
+    Attributes:
+        text: The new text.
+        index: Which content block of the reply it belongs to (0 for most replies).
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        for event in oq.LLM("openai:gpt-4o-mini").stream("Count to five."):
+            if isinstance(event, oq.TextDelta):
+                print(event.text, end="", flush=True)
+        ```
+    """
 
     type: Literal["text.delta"] = "text.delta"
     text: str
@@ -276,11 +290,27 @@ class TextDelta(_StreamModel):
 
 
 class ReasoningDelta(_StreamModel):
-    """A piece of the model's reasoning.
+    """A piece of the model's reasoning, as it arrives in a stream, from models that show it.
 
-    ``signature`` / ``data`` carry the opaque material several providers require
-    on the next turn (Anthropic thinking signature, OpenAI encrypted reasoning,
-    Gemini thought signature); they usually arrive on the last delta of a block.
+    Attributes:
+        text: The new reasoning text (empty when the provider hides it).
+        index: Which content block it belongs to.
+        signature: Opaque material some providers require on the next turn (Anthropic's thinking signature,
+            Gemini's thought signature). Orqestra keeps it in the reply message for you.
+        data: Encrypted reasoning (OpenAI), kept the same way.
+        redacted: ``True`` when the provider withheld this reasoning.
+
+    Example:
+        ```python
+        import orqestra as oq
+
+        llm = oq.LLM("gemini:gemini-3.5-flash-lite")
+        for event in llm.stream("Is 1001 a prime number?", reasoning="medium"):
+            if isinstance(event, oq.ReasoningDelta):
+                print("thinking:", event.text)
+            elif isinstance(event, oq.TextDelta):
+                print(event.text, end="")
+        ```
     """
 
     type: Literal["reasoning.delta"] = "reasoning.delta"
