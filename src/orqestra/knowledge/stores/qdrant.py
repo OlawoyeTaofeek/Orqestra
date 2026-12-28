@@ -229,23 +229,26 @@ class QdrantStore:
             raise ValueError("retries must be 0 or more.")
 
         server = bool(url or host)
+        self._connection: dict[str, Any] | None = None   # what sync_client needs to reach the same server
+        self._sync_client: Any = None
 
         if client is None:
             from qdrant_client import AsyncQdrantClient
 
             if server:
                 key = api_key or os.environ.get("QDRANT_API_KEY") or None
-                client = AsyncQdrantClient(
-                    url=url,
-                    host=host,
-                    port=port,
-                    grpc_port=grpc_port,
-                    prefer_grpc=prefer_grpc,
-                    https=https,
-                    api_key=key,
-                    timeout=int(timeout),
-                    check_compatibility=False,  # version() checks the server itself; the client's check warns over gRPC
-                )
+                self._connection = {
+                    "url": url,
+                    "host": host,
+                    "port": port,
+                    "grpc_port": grpc_port,
+                    "prefer_grpc": prefer_grpc,
+                    "https": https,
+                    "api_key": key,
+                    "timeout": int(timeout),
+                    "check_compatibility": False,  # version() checks the server itself; the client's check warns over gRPC
+                }
+                client = AsyncQdrantClient(**self._connection)
             elif path is not None:
                 client = AsyncQdrantClient(path=os.fspath(path))
             else:
@@ -750,11 +753,45 @@ class QdrantStore:
 
         return int(result.count)
 
+    @property
+    def sync_client(self) -> Any:
+        """Qdrant's own synchronous ``QdrantClient``, connected to the same server with the same key and timeout.
+
+        For what Orqestra's interface does not cover, in Qdrant's own words::
+
+            info = store.sync_client.get_collection("products")
+            print(info.status, info.points_count, info.payload_schema)
+            points, _ = store.sync_client.scroll("products", limit=3, with_payload=True)
+
+        ``store.client`` is the asynchronous client (``await store.client.get_collection(...)``). In local mode (a
+        folder or memory) only that one exists: a second client cannot open the same folder, and a second in-memory
+        client would be a different, empty database.
+        """
+        if self._connection is None:
+            raise KnowledgeError(
+                "sync_client is only available for a store that connects to a Qdrant server (url= or host=). "
+                "In local mode, or with a client you passed in, use the asynchronous client: await store.client.get_collection(...)."
+            )
+
+        if self._sync_client is None:
+            from qdrant_client import QdrantClient
+
+            self._sync_client = QdrantClient(**self._connection)
+
+        return self._sync_client
+
     async def close(self) -> None:
-        try:
-            await self.client.close()
-        except Exception:  # noqa: BLE001, S110 - closing twice or a client that is already gone
-            pass
+        for client, closing in ((self.client, True), (self._sync_client, False)):
+            if client is None:
+                continue
+            try:
+                if closing:
+                    await client.close()
+                else:
+                    client.close()
+            except Exception:  # noqa: BLE001, S110 - closing twice or a client that is already gone
+                pass
+        self._sync_client = None
 
     def __repr__(self) -> str:
         return f"QdrantStore(url={self.url!r}, keyword={self.keyword!r})" if self.url else f"QdrantStore(local, keyword={self.keyword!r})"
